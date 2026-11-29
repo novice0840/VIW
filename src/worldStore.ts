@@ -1,3 +1,4 @@
+import { request, transactionDone } from './idb';
 import type { PlayerState } from './player';
 
 /**
@@ -42,30 +43,6 @@ export interface SavedChunk {
 export function createWorldRecord(id: string, name: string, seed: number): WorldRecord {
   const now = Date.now();
   return { id, name, seed, createdAt: now, lastPlayedAt: now, version: SAVE_VERSION, player: null };
-}
-
-/**
- * @description IndexedDB의 콜백 기반 요청을 Promise로 감싸는 함수
- */
-function request<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-/**
- * @description 트랜잭션이 끝까지 커밋될 때까지 기다리는 함수
- *
- * 요청 하나의 onsuccess는 "그 요청이 처리됐다"일 뿐, 디스크에 반영됐다는 뜻이 아니다.
- * 쓰기는 트랜잭션의 oncomplete까지 기다려야 저장이 끝난 것이다.
- */
-function transactionDone(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error ?? new Error('트랜잭션이 중단됐다'));
-  });
 }
 
 /**
