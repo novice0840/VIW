@@ -19,6 +19,20 @@ npm run dev     # Vite 개발 서버
 npm run build   # tsc 타입 체크 후 프로덕션 빌드
 ```
 
+### 멀티플레이 서버 (개발 중)
+
+`server/`에 Spring Boot + Kotlin 서버가 있다. JDK 21이 필요하고, Gradle은 wrapper가 내려받는다.
+
+```bash
+cd server
+./gradlew bootRun   # 서버 실행 (localhost:8080)
+./gradlew test      # 서버 테스트
+```
+
+`http://localhost:8080/actuator/health`가 `{"status":"UP"}`을 돌려주면 서버가 떠 있는 것이다.
+Vite 개발 서버는 `/ws` 요청을 이 서버로 넘긴다. 8080을 쓸 수 없으면 서버는
+`SERVER_PORT=18080`, Vite는 `VIW_SERVER=http://localhost:18080`으로 포트를 바꿔 실행한다.
+
 ## 조작
 
 | 입력 | 동작 |
