@@ -12,7 +12,8 @@ group = "dev.viw"
 version = "0.0.1-SNAPSHOT"
 
 java {
-    // PC에 깔린 JDK와 상관없이 21로 컴파일한다. 없으면 Gradle이 찾아 쓴다.
+    // PC의 기본 JDK와 상관없이 21로 컴파일한다. 설치된 JDK 21이 없으면
+    // settings.gradle.kts의 foojay 플러그인이 내려받는다.
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
     }
