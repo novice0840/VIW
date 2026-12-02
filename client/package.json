@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "gen:textures": "node tools/gen-textures.mjs public/textures"
+    "gen:textures": "node tools/gen-textures.mjs public/textures",
+    "gen:terrain-golden": "vitest run src/terrainGolden.test.ts -u"
   },
   "devDependencies": {
     "@webgpu/types": "^0.1.52",
