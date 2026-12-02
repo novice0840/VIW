@@ -14,6 +14,7 @@ WebGPU를 지원하는 브라우저가 필요하다 (Chrome 113+ / Edge 113+).
 미지원 브라우저에서는 화면에 안내 문구만 표시된다.
 
 ```bash
+cd client
 npm install
 npm run dev     # Vite 개발 서버
 npm run build   # tsc 타입 체크 후 프로덕션 빌드
@@ -78,7 +79,15 @@ Vite 개발 서버는 `/ws` 요청을 이 서버로 넘긴다. 8080을 쓸 수 �
 ## 코드 구조
 
 ```
-src/
+client/   # 게임 클라이언트 (TypeScript + WebGPU, Vite)
+server/   # 멀티플레이 서버 (Kotlin + Spring Boot, Gradle)
+docs/     # 학습 기록, 이미지
+```
+
+클라이언트 소스(`client/src/`)는 이렇게 나뉜다.
+
+```
+client/src/
 ├── main.ts         # 진입점 — 초기화, 게임 루프, 마우스 클릭(파괴/설치) 처리
 ├── renderer.ts     # WebGPU 초기화, 파이프라인 3종, 청크 메시 캐시
 ├── world.ts        # 청크 컨테이너, 월드 좌표 ↔ 청크 로컬 좌표 변환

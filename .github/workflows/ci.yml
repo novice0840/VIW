@@ -8,6 +8,9 @@ on:
 jobs:
   client:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
     steps:
       - uses: actions/checkout@v7
 
@@ -15,6 +18,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          # 캐시 키를 만들 lock 파일 위치. 기본값은 저장소 루트라 client/ 아래를 직접 알려 준다.
+          cache-dependency-path: client/package-lock.json
 
       # package-lock.json 그대로 설치한다 — 로컬과 같은 버전으로 검사하기 위해서다
       - run: npm ci
