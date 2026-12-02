@@ -6,8 +6,11 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  client:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
     steps:
       - uses: actions/checkout@v7
 
@@ -15,6 +18,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          # 캐시 키를 만들 lock 파일 위치. 기본값은 저장소 루트라 client/ 아래를 직접 알려 준다.
+          cache-dependency-path: client/package-lock.json
 
       # package-lock.json 그대로 설치한다 — 로컬과 같은 버전으로 검사하기 위해서다
       - run: npm ci
@@ -22,3 +27,22 @@ jobs:
       - run: npm run typecheck
 
       - run: npm test
+
+  # 클라이언트와 따로 돌려, 한쪽이 실패해도 다른 쪽 결과를 볼 수 있게 한다.
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # 내려받은 Gradle과 의존성을 캐시해 다음 실행을 빠르게 한다.
+      - uses: gradle/actions/setup-gradle@v6
+
+      - run: ./gradlew build
