@@ -1,4 +1,7 @@
 // 지형 생성용 Perlin 노이즈 (improved Perlin noise 기반)
+//
+// 서버에 같은 코드의 Kotlin 판(server/.../world/Noise.kt)이 있다. 결과가 블록 하나까지 같아야 하므로
+// 계산을 바꿀 때는 양쪽을 함께 고치고 `npm run gen:terrain-golden`으로 fixture를 다시 만든다.
 
 function fade(t: number): number {
   return t * t * t * (t * (t * 6 - 15) + 10);
