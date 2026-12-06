@@ -1,5 +1,5 @@
 import { Renderer } from './renderer';
-import { Player } from './player';
+import { Player, type PlayerState } from './player';
 import { BlockType, isSolid } from './block';
 import { raycast, type RaycastHit } from './raycast';
 import { WORLD_HEIGHT } from './chunk';
@@ -7,6 +7,10 @@ import { Hotbar } from './hotbar';
 import { DebugHud } from './debugHud';
 import { stats } from './stats';
 import { openLocalWorld, openStore, openTemporaryWorld, type OpenedWorld } from './localWorld';
+import { openRemoteWorld, randomNickname, serverUrl } from './remoteWorld';
+import { encodeSetBlock } from './protocol';
+import type { Vec3 } from './math';
+import type { World } from './world';
 import { WorldSaver } from './worldSaver';
 import { menuUrl, showWorldMenu } from './worldMenu';
 
@@ -26,10 +30,33 @@ const enum MouseButton {
 }
 
 /**
+ * @description 로컬 월드와 서버 월드가 게임 루프에 넘기는 것 — 게임 루프는 이것만 보고 둘을 구분하지 않는다
+ */
+interface GameSetup {
+  world: World;
+  /** 일시정지 메뉴 제목 */
+  title: string;
+  seed: number;
+  /** 저장해 둔 플레이어 상태. 있으면 그대로 복원한다 */
+  savedPlayer: PlayerState | null;
+  /** 처음 설 발 위치. savedPlayer와 spawn이 모두 없으면 스폰 기둥 맨 위를 찾아 세운다 */
+  spawn: Vec3 | null;
+  /** 로컬 월드의 저장 담당을 만드는 함수. 저장하지 않는 월드면 null */
+  createSaver: ((getPlayerState: () => PlayerState) => WorldSaver) | null;
+  exitLabel: string;
+  /**
+   * 플레이어가 블록을 바꾸려 할 때 부른다.
+   * 로컬 월드는 바로 바꾸고, 서버 월드는 서버에 요청만 한다 (반영은 서버 응답이 올 때).
+   */
+  requestSetBlock: (x: number, y: number, z: number, type: BlockType) => void;
+}
+
+/**
  * @description 시작 지점 — 주소에 따라 시작 화면을 보여 주거나 월드를 연다
  *
- * - `?world=<id>` 없음: 시작 화면(월드 목록)
- * - `?world=<id>` 있음: 그 월드를 플레이
+ * - `?server=<주소>&world=<id>`: 서버 월드에 접속 (`&name=<닉네임>`은 선택)
+ * - `?world=<id>`: 그 로컬 월드를 플레이
+ * - 둘 다 없음: 시작 화면(월드 목록)
  * - IndexedDB를 쓸 수 없으면: 목록 없이 저장되지 않는 임시 월드를 바로 연다
  */
 async function main() {
@@ -40,8 +67,29 @@ async function main() {
     return;
   }
 
+  const params = new URLSearchParams(location.search);
+  const server = params.get('server');
+  const worldId = params.get('world');
+
+  if (server !== null) {
+    if (!worldId) {
+      alert('서버 월드에 접속하려면 주소에 &world=<월드 id>가 필요해요.');
+      return;
+    }
+    let setup: GameSetup;
+    try {
+      setup = await remoteSetup(server, worldId, params.get('name')?.trim() || randomNickname());
+    } catch (err) {
+      // 접속 화면과 연결 상태 표시는 #31에서 만든다. 지금은 알리기만 한다.
+      console.error(err);
+      alert('서버 월드에 접속하지 못했어요. 서버가 켜져 있는지 확인해 주세요.');
+      return;
+    }
+    await startGame(canvas, setup);
+    return;
+  }
+
   const store = await openStore();
-  const worldId = new URLSearchParams(location.search).get('world');
 
   if (store && worldId === null) {
     await showWorldMenu(store);
@@ -56,13 +104,46 @@ async function main() {
     return;
   }
 
-  await startGame(canvas, opened);
+  await startGame(canvas, localSetup(opened));
+}
+
+function localSetup({ world, record, store }: OpenedWorld): GameSetup {
+  return {
+    world,
+    title: record.name,
+    seed: record.seed,
+    savedPlayer: record.player,
+    spawn: null,
+    createSaver: store ? (getPlayerState) => new WorldSaver(store, world, record, getPlayerState) : null,
+    exitLabel: store ? '저장 후 나가기' : '나가기 (저장되지 않음)',
+    requestSetBlock: (x, y, z, type) => world.setBlock(x, y, z, type),
+  };
+}
+
+/**
+ * @description 서버 월드에 접속해 게임 설정을 만드는 함수
+ *
+ * 저장은 서버의 일이라 createSaver가 없다. 지금은 서버도 메모리에만 두므로, 서버를 다시 시작하면 사라진다 (#31).
+ */
+async function remoteSetup(server: string, worldId: string, nickname: string): Promise<GameSetup> {
+  const { world, welcome, connection } = await openRemoteWorld(serverUrl(server), worldId, nickname);
+  return {
+    world,
+    title: `서버 월드 ${worldId}`,
+    seed: welcome.seed,
+    savedPlayer: null,
+    spawn: welcome.spawn,
+    createSaver: null,
+    exitLabel: '나가기',
+    requestSetBlock: (x, y, z, type) => connection.send(encodeSetBlock(x, y, z, type)),
+  };
 }
 
 /**
  * @description 연 월드로 게임을 시작하는 함수
  */
-async function startGame(canvas: HTMLCanvasElement, { world, record, store }: OpenedWorld) {
+async function startGame(canvas: HTMLCanvasElement, setup: GameSetup) {
+  const { world } = setup;
   // WebGPU API를 직접 다루며 화면에 세계를 그리는 역할
   const renderer = new Renderer();
   // 플레이어의 물리·입력과 1인칭 시점을 함께 담당
@@ -77,21 +158,22 @@ async function startGame(canvas: HTMLCanvasElement, { world, record, store }: Op
   }
 
   player.world = world;
-  if (record.player) player.applyState(record.player);
+  if (setup.savedPlayer) player.applyState(setup.savedPlayer);
+  else if (setup.spawn) player.placeFeetAt(setup.spawn);
   // 청크는 비동기로 도착한다. 발밑 지형이 없으면 시작하자마자 떨어지므로 주변 청크를 기다린다.
   await world.loadAround(player.position[0], player.position[2], 1);
-  if (!record.player) {
-    // 처음 여는 월드라 저장된 위치가 없다. 스폰 기둥의 가장 높은 블록 위에 세운다.
+  if (!setup.savedPlayer && !setup.spawn) {
+    // 처음 여는 로컬 월드라 저장된 위치가 없다. 스폰 기둥의 가장 높은 블록 위에 세운다.
     const spawnX = Math.floor(player.position[0]);
     const spawnZ = Math.floor(player.position[2]);
     let spawnY = WORLD_HEIGHT - 1;
     while (spawnY > 0 && !isSolid(world.getBlock(spawnX, spawnY, spawnZ))) {
       spawnY--;
     }
-    player.position[1] = spawnY + 1 + 1.62;
+    player.placeFeetAt([player.position[0], spawnY + 1, player.position[2]]);
   }
 
-  const saver = store ? new WorldSaver(store, world, record, () => player.getState()) : null;
+  const saver = setup.createSaver?.(() => player.getState()) ?? null;
   if (saver) {
     setInterval(() => void saver.flush(), AUTOSAVE_INTERVAL_MS);
     // 탭을 숨기거나 닫을 때 저장한다. visibilitychange(hidden)는 탭 전환, 창 최소화, 닫기에서
@@ -103,7 +185,7 @@ async function startGame(canvas: HTMLCanvasElement, { world, record, store }: Op
   }
 
   player.attachEvents(canvas);
-  setupPauseMenu(canvas, record.name, saver);
+  setupPauseMenu(canvas, setup.title, setup.exitLabel, saver);
 
   const hotbar = new Hotbar(
     document.getElementById('hotbar')!,
@@ -120,10 +202,10 @@ async function startGame(canvas: HTMLCanvasElement, { world, record, store }: Op
     if (!hit) return;
 
     if (e.button === MouseButton.Left) {
-      // 좌클릭 = 파괴. y=0은 월드 바닥(베드락 역할)이라 뚫리지 않게 보호
+      // 좌클릭 = 파괴. y=0은 월드 바닥(베드락 역할)이라 뚫리지 않게 보호 (서버 월드는 서버도 한 번 더 검사한다)
       if (hit.block[1] === 0) return;
       // 메시 갱신과 저장은 World의 블록 변경 구독자가 맡는다.
-      world.setBlock(hit.block[0], hit.block[1], hit.block[2], BlockType.Air);
+      setup.requestSetBlock(hit.block[0], hit.block[1], hit.block[2], BlockType.Air);
     } else if (e.button === MouseButton.Right) {
       // 우클릭 = 설치. 맞은 면의 법선 방향 한 칸 앞이 설치 위치
       const px = hit.block[0] + hit.normal[0];
@@ -131,7 +213,7 @@ async function startGame(canvas: HTMLCanvasElement, { world, record, store }: Op
       const pz = hit.block[2] + hit.normal[2];
       if (py < 0 || py >= WORLD_HEIGHT) return;
       if (player.occupiesBlock(px, py, pz)) return;
-      world.setBlock(px, py, pz, player.selectedBlock);
+      setup.requestSetBlock(px, py, pz, player.selectedBlock);
     }
   });
 
@@ -189,7 +271,7 @@ async function startGame(canvas: HTMLCanvasElement, { world, record, store }: Op
       debugHud.update(report, {
         position: player.position,
         renderDistance: renderer.renderDistance,
-        seed: record.seed,
+        seed: setup.seed,
         gpuTimingSupported: renderer.gpuTimingSupported,
       });
     }
@@ -202,17 +284,17 @@ async function startGame(canvas: HTMLCanvasElement, { world, record, store }: Op
 
 /**
  * @description 마우스 잠금이 풀려 있는 동안 일시정지 메뉴를 보여 주는 함수
- * @param saver null이면 임시 월드라 저장하지 않고 나간다
+ * @param saver null이면 저장하지 않고 나간다 (임시 월드, 서버 월드)
  *
  * 게임을 처음 열었을 때도 잠금 전이라 이 메뉴가 보인다 — "게임으로 돌아가기"가 시작 버튼 역할을 한다.
  * 화면은 메뉴 뒤에서 계속 그려진다 (마크처럼 시간을 멈추지는 않는다).
  */
-function setupPauseMenu(canvas: HTMLCanvasElement, worldName: string, saver: WorldSaver | null) {
+function setupPauseMenu(canvas: HTMLCanvasElement, title: string, exitLabel: string, saver: WorldSaver | null) {
   const menu = document.getElementById('pause-menu')!;
   const resume = document.getElementById('resume') as HTMLButtonElement;
   const exit = document.getElementById('exit-world') as HTMLButtonElement;
-  document.getElementById('pause-title')!.textContent = worldName;
-  if (!saver) exit.textContent = '나가기 (저장되지 않음)';
+  document.getElementById('pause-title')!.textContent = title;
+  exit.textContent = exitLabel;
 
   const update = () => {
     menu.style.display = document.pointerLockElement === canvas ? 'none' : 'flex';

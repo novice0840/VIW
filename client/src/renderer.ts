@@ -101,7 +101,7 @@ export class Renderer {
    */
   async init(canvas: HTMLCanvasElement, world: World) {
     this.world = world;
-    // 누가 블록을 바꿨든(플레이어, 나중에는 서버) 바뀐 청크의 메시를 버린다.
+    // 누가 블록을 바꿨든(로컬 플레이어, 서버) 바뀐 청크의 메시를 버린다.
     world.onBlockChange(({ cx, cz }) => this.invalidateChunk(cx, cz));
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) throw new Error('No WebGPU adapter');

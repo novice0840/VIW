@@ -136,8 +136,11 @@ export class World {
    * @returns 실제로 바뀌었으면 true. 범위 밖이거나, 청크가 아직 없거나, 이미 같은 블록이면 false
    *
    * 좌표 변환 방식은 getBlock과 동일하다.
-   * 바뀌면 구독자(메시 갱신, 저장, 나중에는 네트워크 전송)에게 알린다. 블록을 바꾸는 쪽은
+   * 바뀌면 구독자(메시 갱신, 로컬 월드의 저장)에게 알린다. 블록을 바꾸는 쪽은
    * 누가 이 변경을 필요로 하는지 몰라도 된다.
+   *
+   * 로컬 월드에서는 플레이어 입력이, 서버 월드에서는 서버의 BlockUpdate가 이 함수를 부른다.
+   * 서버 월드의 플레이어 입력은 여기로 오지 않고 서버에 요청만 한다 (remoteWorld.ts).
    */
   setBlock(wx: number, wy: number, wz: number, type: BlockType): boolean {
     const bx = Math.floor(wx);
