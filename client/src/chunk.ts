@@ -2,6 +2,8 @@ import { ATLAS_GRID, BlockType, BLOCK_TILES, isTransparent } from './block';
 import type { Noise } from './noise';
 import type { Vec3 } from './math';
 
+// 지형 생성 규칙(상수, isCave, generate 이하)은 서버의 server/.../world/Chunk.kt에 같은 코드가 있다.
+// 바꿀 때는 양쪽을 함께 고치고 `npm run gen:terrain-golden`으로 fixture를 다시 만든다.
 export const CHUNK_SIZE = 16;
 export const WORLD_HEIGHT = 64;
 const SEA_LEVEL = 20;

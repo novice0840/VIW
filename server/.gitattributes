@@ -1,3 +1,5 @@
 /gradlew text eol=lf
 *.bat text eol=crlf
 *.jar binary
+# 클라이언트 테스트가 파일 내용을 글자 그대로 비교한다. 체크아웃 때 CRLF로 바뀌면 내용이 같아도 실패한다.
+/src/test/resources/terrain-golden.txt text eol=lf
