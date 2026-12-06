@@ -1,0 +1,11 @@
+{
+  // VS Code 멀티 루트 작업 영역. "파일 → 파일에서 작업 영역 열기"로 이 파일을 연다.
+  //
+  // Kotlin 확장(JetBrains.kotlin-server)은 열린 폴더 바로 아래의 build.gradle.kts만 찾는다.
+  // 저장소 루트만 열면 server/의 Gradle 프로젝트를 못 찾아 자동완성·정의로 이동이 동작하지 않으므로,
+  // server/를 별도 루트로 함께 연다. 루트(VIW)는 클라이언트 작업과 git용으로 그대로 둔다.
+  "folders": [
+    { "name": "VIW", "path": "." },
+    { "name": "server", "path": "server" }
+  ]
+}
