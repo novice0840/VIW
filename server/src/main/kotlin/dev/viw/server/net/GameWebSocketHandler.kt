@@ -67,6 +67,10 @@ class GameWebSocketHandler(private val worlds: WorldRegistry) : BinaryWebSocketH
                 val (world, player) = requireJoined(connection)
                 world.setBlock(player, message.x, message.y, message.z, message.block)
             }
+            is ClientMessage.Move -> {
+                val (world, player) = requireJoined(connection)
+                world.move(player, message.pose)
+            }
         }
     }
 

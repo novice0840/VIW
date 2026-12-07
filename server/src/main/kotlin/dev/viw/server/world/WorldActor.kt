@@ -1,5 +1,7 @@
 package dev.viw.server.world
 
+import dev.viw.server.net.PlayerInfo
+import dev.viw.server.net.Pose
 import dev.viw.server.net.ServerMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -56,6 +58,7 @@ class WorldActor(
         data class Leave(val player: Player) : Command
         data class RequestChunk(val player: Player, val pos: ChunkPos) : Command
         data class SetBlock(val player: Player, val x: Int, val y: Int, val z: Int, val block: Byte) : Command
+        data class Move(val player: Player, val pose: Pose) : Command
 
         /** 월드 코루틴 밖에서 생성을 마친 청크가 돌아오는 명령 */
         class ChunkGenerated(val chunk: Chunk) : Command
@@ -67,9 +70,12 @@ class WorldActor(
     /**
      * 월드 안에서만 쓰는 플레이어별 상태
      * @property loaded 이 플레이어가 받아 간 청크. 블록 변경을 알릴 대상과 SetBlock 검증에 쓴다.
+     * @property pose 마지막으로 받은 위치와 시선. 나중에 들어오는 플레이어에게 알려 줄 때 쓴다.
      */
-    private class Member(val player: Player) {
+    private class Member(val player: Player, var pose: Pose) {
         val loaded = HashSet<ChunkPos>()
+
+        fun info() = PlayerInfo(player.id, player.nickname, pose)
     }
 
     // UNLIMITED: 넣는 쪽(WebSocket 스레드)은 코루틴이 아니라 기다릴 수 없으므로 항상 바로 들어가게 한다.
@@ -109,6 +115,8 @@ class WorldActor(
     fun setBlock(player: Player, x: Int, y: Int, z: Int, block: Byte) =
         submit(Command.SetBlock(player, x, y, z, block))
 
+    fun move(player: Player, pose: Pose) = submit(Command.Move(player, pose))
+
     /**
      * 지금 월드의 블록을 읽는 함수. 이 호출 전에 넣은 명령이 모두 반영된 상태를 본다.
      * 아직 생성되지 않은 청크면 AIR다.
@@ -132,22 +140,53 @@ class WorldActor(
             is Command.Leave -> onLeave(command.player)
             is Command.RequestChunk -> onRequestChunk(command.player, command.pos)
             is Command.SetBlock -> onSetBlock(command)
+            is Command.Move -> onMove(command.player, command.pose)
             is Command.ChunkGenerated -> onChunkGenerated(command.chunk)
             is Command.BlockAt -> command.reply.complete(readBlock(command.x, command.y, command.z))
         }
     }
 
     private fun onJoin(player: Player) {
-        members[player.id] = Member(player)
-        val spawnY = spawnHeight()
-        player.link.send(ServerMessage.welcome(player.id, seed, SPAWN_X + 0.5, spawnY.toDouble(), SPAWN_Z + 0.5))
+        val spawn = Pose(SPAWN_X + 0.5, spawnHeight().toDouble(), SPAWN_Z + 0.5, 0f, 0f)
+        val member = Member(player, spawn)
+
+        // 새로 온 플레이어에게는 이미 있던 사람들을, 이미 있던 사람들에게는 새로 온 플레이어를 알린다.
+        // 둘 다 이 명령 안에서 하므로, 그 사이에 누가 들어오거나 나가서 한쪽만 아는 상태가 생기지 않는다.
+        val others = members.values.map { it.info() }
+        player.link.send(ServerMessage.welcome(player.id, seed, spawn.x, spawn.y, spawn.z, others))
+        broadcast(ServerMessage.playerJoin(member.info()))
+
+        members[player.id] = member
         log.info("{}(#{})이 월드 {}에 들어왔다 — 접속자 {}명", player.nickname, player.id, id, members.size)
     }
 
     private fun onLeave(player: Player) {
         val member = members.remove(player.id) ?: return
         for (pos in member.loaded) viewers[pos]?.remove(member)
+        broadcast(ServerMessage.playerLeave(player.id))
         log.info("{}(#{})이 월드 {}에서 나갔다 — 접속자 {}명", player.nickname, player.id, id, members.size)
+    }
+
+    /**
+     * 받은 위치를 기억하고 다른 플레이어들에게 그대로 중계하는 함수
+     *
+     * 서버는 위치를 검증하지 않고 믿는다 (벽 통과, 순간 이동을 막지 않는다). 다만 숫자가 아닌 값은
+     * 받는 쪽의 행렬 계산을 망가뜨리므로 거른다.
+     *
+     * 받는 즉시 중계한다. 플레이어가 많아지면 일정 주기(틱)마다 모아 보내는 편이 메시지 수가 적다.
+     */
+    private fun onMove(player: Player, pose: Pose) {
+        val member = members[player.id] ?: return
+        if (!pose.isFinite()) return
+        member.pose = pose
+        broadcast(ServerMessage.playerState(player.id, pose), except = member)
+    }
+
+    /** 이 월드의 모든 플레이어에게 보내는 함수. except는 빼고 보낸다. */
+    private fun broadcast(message: ByteArray, except: Member? = null) {
+        for (member in members.values) {
+            if (member !== except) member.player.link.send(message)
+        }
     }
 
     private fun onRequestChunk(player: Player, pos: ChunkPos) {

@@ -53,6 +53,9 @@ private fun join(nickname: String, worldId: String): ByteArray {
 private fun chunkRequest(cx: Int, cz: Int) =
     ByteBuffer.allocate(9).put(MessageType.CHUNK_REQUEST).putInt(cx).putInt(cz).array()
 
+private fun move(x: Double, y: Double, z: Double) =
+    ByteBuffer.allocate(33).put(MessageType.MOVE).putDouble(x).putDouble(y).putDouble(z).putFloat(0f).putFloat(0f).array()
+
 private fun setBlock(x: Int, y: Int, z: Int, block: Byte) =
     ByteBuffer.allocate(14).put(MessageType.SET_BLOCK).putInt(x).putInt(y).putInt(z).put(block).array()
 
@@ -101,6 +104,12 @@ class GameWebSocketTest {
             assertEquals(listOf(33, 60, 33), listOf(update.getInt(), update.getInt(), update.getInt()))
             assertEquals(BlockType.STONE, update.get())
         }
+
+        // a가 움직이면 b가 a의 위치를 받는다
+        a.send(move(40.0, 30.0, 41.0))
+        val state = b.next(MessageType.PLAYER_STATE)
+        state.getInt() // a의 id
+        assertEquals(listOf(40.0, 30.0, 41.0), listOf(state.getDouble(), state.getDouble(), state.getDouble()))
     }
 
     @Test
