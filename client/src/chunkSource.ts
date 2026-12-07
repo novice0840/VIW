@@ -7,7 +7,7 @@ import type { WorldStore } from './worldStore';
  * @description World가 청크를 가져오는 곳
  *
  * World는 청크가 저장소에서 왔는지, 새로 생성됐는지, 서버에서 왔는지 모른다.
- * 지금은 LocalChunkSource 하나뿐이고, 멀티플레이에서는 서버에 청크를 요청하는 구현으로 바꿔 끼운다.
+ * 싱글플레이는 LocalChunkSource, 서버 월드는 RemoteChunkSource를 끼운다.
  * 어느 쪽이든 결과가 늦게 도착할 수 있으므로 Promise를 돌려준다.
  */
 export interface ChunkSource {
@@ -49,5 +49,59 @@ export class LocalChunkSource implements ChunkSource {
       if (bytes) return new Chunk(cx, cz, decodeChunk(bytes));
     }
     return Chunk.generate(cx, cz, this.noise);
+  }
+}
+
+interface PendingChunk {
+  resolve: (chunk: Chunk) => void;
+  reject: (err: unknown) => void;
+}
+
+/**
+ * @description 서버 월드용 청크 출처 — 서버에 요청하고, 응답이 오면 Promise를 풀어 준다
+ *
+ * 요청과 응답이 서로 다른 시점에 따로 일어난다. load는 요청을 보내고 Promise를 맡겨 두기만 하고,
+ * 응답(ChunkData)은 나중에 메시지 처리 쪽이 receive로 넘겨준다. 그 사이를 (cx, cz) 키로 잇는다.
+ *
+ * WebSocket을 직접 알지 않고 요청 함수만 받는다. 그래서 테스트에서는 서버 없이 바로 쓸 수 있다.
+ */
+export class RemoteChunkSource implements ChunkSource {
+  private readonly pending = new Map<string, PendingChunk>();
+
+  /**
+   * @param request 서버에 청크를 요청하는 함수 (ChunkRequest 전송)
+   */
+  constructor(private readonly request: (cx: number, cz: number) => void) {}
+
+  load(cx: number, cz: number): Promise<Chunk> {
+    return new Promise((resolve, reject) => {
+      this.pending.set(chunkKey(cx, cz), { resolve, reject });
+      this.request(cx, cz);
+    });
+  }
+
+  /**
+   * @description 서버가 보낸 청크를 기다리던 load에 넘기는 함수
+   *
+   * 요청하지 않은 청크는 버린다. World는 load로 받은 청크만 들고 있으므로, 여기서 넘길 곳이 없다.
+   */
+  receive(cx: number, cz: number, bytes: Uint8Array) {
+    const key = chunkKey(cx, cz);
+    const waiting = this.pending.get(key);
+    if (!waiting) return;
+    this.pending.delete(key);
+    try {
+      waiting.resolve(new Chunk(cx, cz, decodeChunk(bytes)));
+    } catch (err) {
+      waiting.reject(err);
+    }
+  }
+
+  /**
+   * @description 기다리는 요청을 모두 실패시키는 함수 — 연결이 끊겨 응답이 다시는 오지 않을 때 부른다
+   */
+  failAll(reason: unknown) {
+    for (const waiting of this.pending.values()) waiting.reject(reason);
+    this.pending.clear();
   }
 }

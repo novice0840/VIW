@@ -26,13 +26,19 @@ repositories {
 dependencies {
     // /actuator/health 같은 운영용 엔드포인트
     implementation("org.springframework.boot:spring-boot-starter-actuator")
-    // 내장 Tomcat + Spring MVC. WebSocket 핸들러도 이 위에 올린다 (#28)
+    // 내장 Tomcat + Spring MVC
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    // 같은 Tomcat 위에서 WebSocket을 받는다. /ws 경로만 HTTP에서 WebSocket으로 업그레이드된다.
+    implementation("org.springframework.boot:spring-boot-starter-websocket")
+    // 월드 상태를 코루틴 하나(WorldActor)가 맡고, 세션들은 Channel로 메시지를 넣는다.
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("tools.jackson.module:jackson-module-kotlin")
     testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
+    // runTest와 가상 시간 — 코루틴 코드를 실제 스레드 없이 순서대로 돌려 본다
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

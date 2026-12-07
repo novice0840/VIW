@@ -1,0 +1,81 @@
+import { RemoteChunkSource } from './chunkSource';
+import { ServerConnection } from './connection';
+import {
+  MessageType,
+  encodeChunkRequest,
+  encodeJoin,
+  type ServerMessage,
+  type Welcome,
+} from './protocol';
+import { World } from './world';
+
+// 서버의 MAX_NICKNAME_LENGTH와 같다. 넘으면 서버가 연결을 끊는다.
+export const MAX_NICKNAME_LENGTH = 16;
+
+export interface RemoteWorld {
+  world: World;
+  welcome: Welcome;
+  connection: ServerConnection;
+}
+
+/**
+ * @description 주소의 server 값을 WebSocket 주소로 바꾸는 함수
+ *
+ * - 비어 있으면(`?server=`) 이 페이지와 같은 호스트. 개발 중에는 Vite가 /ws를 게임 서버로 넘겨 준다.
+ * - `호스트:포트`면 그 호스트의 /ws
+ * - `ws://…`나 `wss://…`처럼 스킴까지 있으면 그대로
+ *
+ * https 페이지에서는 ws://에 접속할 수 없어(혼합 콘텐츠 차단) 스킴을 페이지에 맞춘다.
+ */
+export function serverUrl(server: string): string {
+  if (server.includes('://')) return server;
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${server || location.host}/ws`;
+}
+
+export function randomNickname(): string {
+  return `player${Math.floor(Math.random() * 10000)}`;
+}
+
+/**
+ * @description 서버 월드에 접속하는 함수. 서버가 Welcome을 보내면 resolve된다
+ * @throws 접속하지 못했거나 Welcome 전에 연결이 끊기면
+ *
+ * 서버 월드에서는 서버가 기준이다.
+ * - 청크: RemoteChunkSource가 서버에 요청하고 ChunkData로 받는다.
+ * - 블록: 플레이어의 변경은 SetBlock으로 요청만 한다. 서버가 반영한 결과(BlockUpdate)가 오면 그때
+ *   World에 넣는다 — 본인이 바꾼 블록도 이 경로로 들어온다. 그래서 World에 들어오는 블록 변경은
+ *   전부 서버가 확정한 것이고, 서버로 다시 보낼 일이 없다.
+ */
+export async function openRemoteWorld(url: string, worldId: string, nickname: string): Promise<RemoteWorld> {
+  const connection = await ServerConnection.open(url);
+  const source = new RemoteChunkSource((cx, cz) => connection.send(encodeChunkRequest(cx, cz)));
+  const world = new World(source);
+
+  const welcome = await new Promise<Welcome>((resolve, reject) => {
+    connection.onMessage = (message: ServerMessage) => {
+      switch (message.type) {
+        case MessageType.Welcome:
+          resolve(message);
+          break;
+        case MessageType.ChunkData:
+          source.receive(message.cx, message.cz, message.bytes);
+          break;
+        case MessageType.BlockUpdate:
+          // 서버는 이 청크를 받아 간 클라이언트에게만 알린다. 메시지는 보낸 순서대로 오므로 청크가 이미 있다.
+          world.setBlock(message.x, message.y, message.z, message.block);
+          break;
+      }
+    };
+    connection.onClose = (reason) => {
+      console.warn(`서버와 연결이 끊겼다: ${reason}`);
+      // 기다리던 청크는 다시 오지 않는다. 실패로 끝내 World가 기다리지 않게 한다.
+      source.failAll(new Error(`서버와 연결이 끊겼다: ${reason}`));
+      // Welcome을 받은 뒤라면 이미 resolve되어 아무 일도 일어나지 않는다.
+      reject(new Error(`월드에 들어가지 못했다: ${reason}`));
+    };
+    connection.send(encodeJoin(nickname.slice(0, MAX_NICKNAME_LENGTH), worldId));
+  });
+
+  return { world, welcome, connection };
+}

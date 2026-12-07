@@ -16,4 +16,7 @@ object BlockType {
     const val WOOD: Byte = 5
     const val LEAVES: Byte = 6
     const val SNOW: Byte = 7
+
+    /** 이 바이트가 정의된 블록 번호인지. 클라이언트가 보낸 값을 월드에 넣기 전에 확인한다. */
+    fun isValid(type: Byte): Boolean = type in AIR..SNOW
 }
