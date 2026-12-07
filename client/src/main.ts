@@ -282,7 +282,7 @@ async function startGame(canvas: HTMLCanvasElement, setup: GameSetup) {
       player,
       timestamp / 1000,
       aimed && aimed.block,
-      others.flatMap((o) => playerBoxes(o.id, o.pose)),
+      others.flatMap((o) => playerBoxes(o.id, o.pose, o.walk)),
     );
     nameTags.update(others, renderer.viewProjection, player.position, canvas.clientWidth, canvas.clientHeight);
 

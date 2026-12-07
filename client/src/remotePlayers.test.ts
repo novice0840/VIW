@@ -54,6 +54,33 @@ describe('RemotePlayers 보간', () => {
   });
 });
 
+describe('RemotePlayers 걷는 모습', () => {
+  it('움직이면 걸은 거리가 쌓이고 흔드는 정도가 올라가며, 멈추면 다시 0으로 돌아간다', () => {
+    const players = new RemotePlayers();
+    players.add({ id: 1, nickname: 'a', pose: pose(0) }, 0);
+    // 초당 6블록으로 1초 동안 걷는다 (50ms마다 0.3블록)
+    for (let t = 50; t <= 1000; t += 50) players.push(1, pose(t * 0.006), t);
+    let walk = players.sample(D)[0].walk;
+    for (let now = D; now <= 1000 + D; now += 16) walk = players.sample(now).find((p) => p.id === 1)!.walk;
+
+    expect(walk.distance).toBeCloseTo(6, 0);
+    expect(walk.amount).toBeGreaterThan(0.9);
+
+    // 멈춘 뒤 1초가 지나면 팔다리가 제자리로 돌아온다
+    for (let now = 1000 + D; now <= 2000 + D; now += 16) walk = players.sample(now)[0].walk;
+    expect(walk.amount).toBeLessThan(0.01);
+  });
+
+  it('위아래로만 움직이면(떨어질 때) 흔들지 않는다', () => {
+    const players = new RemotePlayers();
+    players.add({ id: 1, nickname: 'a', pose: pose(0) }, 0);
+    for (let t = 50; t <= 500; t += 50) players.push(1, { position: [0, -t * 0.02, 0], yaw: 0, pitch: 0 }, t);
+    let walk = players.sample(D)[0].walk;
+    for (let now = D; now <= 500 + D; now += 16) walk = players.sample(now)[0].walk;
+    expect(walk.amount).toBe(0);
+  });
+});
+
 describe('lerpAngle', () => {
   it('짧은 쪽으로 돈다 — 350°에서 10°로 가는 중간은 0°다', () => {
     const deg = Math.PI / 180;

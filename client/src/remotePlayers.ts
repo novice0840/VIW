@@ -1,4 +1,5 @@
 import type { Vec3 } from './math';
+import type { Walk } from './playerModel';
 import type { PlayerInfo, Pose } from './protocol';
 
 /** 내 위치를 서버에 보내는 간격. 초당 20번이다. */
@@ -15,6 +16,11 @@ export const SEND_INTERVAL_MS = 50;
  */
 export const INTERPOLATION_DELAY_MS = SEND_INTERVAL_MS * 2;
 
+/** 이 속도(블록/초, player.ts의 걷기 속도) 이상이면 팔다리를 끝까지 흔든다 */
+const FULL_SWING_SPEED = 6;
+/** 흔드는 정도가 목표값을 따라가는 빠르기 (1/초). 클수록 멈추고 출발할 때 빨리 반응한다. */
+const SWING_RESPONSE = 10;
+
 interface Snapshot {
   /** 받은 시각 (performance.now 기준, ms) */
   time: number;
@@ -26,6 +32,7 @@ export interface RemotePlayerView {
   id: number;
   nickname: string;
   pose: Pose;
+  walk: Walk;
 }
 
 interface RemotePlayer {
@@ -33,6 +40,10 @@ interface RemotePlayer {
   nickname: string;
   // 시간 순으로 쌓인 위치. 그릴 시각보다 오래된 것은 버린다.
   snapshots: Snapshot[];
+  walk: Walk;
+  // 직전 sample에서 그린 위치와 시각. 프레임 사이에 움직인 거리로 걷는 모습을 만든다.
+  lastPosition: Vec3 | null;
+  lastSampleAt: number;
 }
 
 /**
@@ -45,7 +56,14 @@ export class RemotePlayers {
   private readonly players = new Map<number, RemotePlayer>();
 
   add(info: PlayerInfo, now: number) {
-    this.players.set(info.id, { id: info.id, nickname: info.nickname, snapshots: [{ time: now, pose: info.pose }] });
+    this.players.set(info.id, {
+      id: info.id,
+      nickname: info.nickname,
+      snapshots: [{ time: now, pose: info.pose }],
+      walk: { distance: 0, amount: 0 },
+      lastPosition: null,
+      lastSampleAt: now,
+    });
   }
 
   remove(id: number) {
@@ -83,10 +101,34 @@ export class RemotePlayers {
       const s = player.snapshots;
       // 그릴 시각 이전 스냅샷은 바로 앞 하나만 있으면 된다. 더 오래된 것은 다시 쓸 일이 없다.
       while (s.length >= 2 && s[1].time <= renderTime) s.shift();
-      views.push({ id: player.id, nickname: player.nickname, pose: poseAt(s, renderTime) });
+      const pose = poseAt(s, renderTime);
+      updateWalk(player, pose.position, now);
+      views.push({ id: player.id, nickname: player.nickname, pose, walk: { ...player.walk } });
     }
     return views;
   }
+}
+
+/**
+ * @description 직전 프레임과 이번 프레임에 그린 위치의 차이로 걷는 모습을 갱신하는 함수
+ *
+ * 서버는 위치만 보내고 "걷는 중"이라는 정보는 보내지 않는다. 보간된 위치가 얼마나 움직였는지로 알아낸다.
+ * - distance: 수평으로 움직인 거리를 계속 더한다. 팔다리 위상이 걸은 거리에 묶여서, 빨리 걸으면 빨리 흔든다.
+ * - amount: 속도로 정한 목표값을 바로 쓰지 않고 조금씩 따라가게 한다. 위치가 50ms 간격으로 오므로
+ *   프레임마다 속도가 들쭉날쭉한데, 그대로 쓰면 팔다리가 떨린다. 멈출 때도 팔이 툭 내려오지 않고 부드럽게 돌아온다.
+ *   위아래 움직임은 빼서, 떨어지거나 점프할 때는 흔들지 않는다.
+ */
+function updateWalk(player: RemotePlayer, position: Vec3, now: number) {
+  const dt = (now - player.lastSampleAt) / 1000;
+  player.lastSampleAt = now;
+  const last = player.lastPosition;
+  player.lastPosition = position;
+  if (!last || dt <= 0) return;
+
+  const moved = Math.hypot(position[0] - last[0], position[2] - last[2]);
+  const target = Math.min(1, moved / dt / FULL_SWING_SPEED);
+  player.walk.distance += moved;
+  player.walk.amount += (target - player.walk.amount) * Math.min(1, dt * SWING_RESPONSE);
 }
 
 /**

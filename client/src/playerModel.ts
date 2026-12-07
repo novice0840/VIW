@@ -1,18 +1,32 @@
 import { mat4, type Mat4, type Vec3 } from './math';
 import type { Pose } from './protocol';
 
-// 플레이어 박스 모델의 치수 (블록 단위). 충돌 상자(player.ts: 폭 0.6, 키 1.8)와 크기를 맞춘다.
-const BODY_WIDTH = 0.6;
-const BODY_DEPTH = 0.3;
-const BODY_HEIGHT = 1.3;
-const HEAD_SIZE = 0.5;
+// 플레이어 모델의 치수 (블록 단위). 키를 충돌 상자(player.ts: 키 1.8)에 맞추고, 32칸으로 나눠
+// 머리 8 · 몸통 12 · 다리 12칸을 준다. 팔과 다리는 굵기 4칸, 몸통은 폭 8 · 두께 4칸이다.
+// 팔까지 더한 어깨 폭(16칸 = 0.9)은 충돌 상자(0.6)보다 넓지만, 보이는 모양이라 맞출 필요는 없다.
+const UNIT = 1.8 / 32;
+const HEAD_SIZE = 8 * UNIT;
+const TORSO_WIDTH = 8 * UNIT;
+const TORSO_HEIGHT = 12 * UNIT;
+const TORSO_DEPTH = 4 * UNIT;
+const LIMB_SIZE = 4 * UNIT; // 팔다리의 폭과 두께
+const LIMB_LENGTH = 12 * UNIT;
+const HIP_HEIGHT = LIMB_LENGTH;
+const NECK_HEIGHT = HIP_HEIGHT + TORSO_HEIGHT;
 
 /** 닉네임 라벨을 띄울 높이 (발 기준). 머리 위로 살짝 띄운다. */
-export const NAME_TAG_HEIGHT = BODY_HEIGHT + HEAD_SIZE + 0.25;
+export const NAME_TAG_HEIGHT = NECK_HEIGHT + HEAD_SIZE + 0.25;
 
 // 머리: 앞면은 얼굴(피부색), 나머지는 머리카락 색. 앞면 색이 달라야 어디를 보는지 보인다.
 const SKIN: Vec3 = [0.87, 0.7, 0.55];
 const HAIR: Vec3 = [0.3, 0.2, 0.12];
+const PANTS: Vec3 = [0.24, 0.22, 0.2];
+
+// 걷기 애니메이션: 팔다리를 앞뒤로 흔든다.
+/** 팔다리가 한 번 앞으로 갔다가 돌아오는 동안 걷는 거리 (블록). 발걸음 두 번이다. */
+const STRIDE_LENGTH = 2;
+/** 팔다리를 가장 크게 흔들 때의 각도 (라디안, 약 46°) */
+const MAX_SWING = 0.8;
 
 // 정점 하나 = position(3) + normal(3)
 export const CUBE_FLOATS_PER_VERTEX = 6;
@@ -64,34 +78,67 @@ export function buildUnitCube(): Float32Array {
 }
 
 /**
- * @description 플레이어 한 명을 이루는 박스들 (몸통, 머리)
- *
- * 행렬은 오른쪽부터 적용된다. 몸통: 단위 큐브를 몸통 크기로 늘리고(S) → yaw만큼 돌리고(Ry) → 발 위치로 옮긴다(T).
- * 머리는 목을 축으로 고개를 숙이고 들어야 해서, 큐브를 목 위로 올려 둔 뒤(T) 돌린다. 먼저 옮기고 돌리면
- * 회전 중심이 큐브 중심이 아니라 목이 된다.
+ * 걷는 모습. RemotePlayers가 보간된 위치의 변화로 계산한다.
+ * @property distance 지금까지 걸은 수평 거리. 팔다리가 흔들리는 위상이 된다.
+ * @property amount 흔드는 정도 (0 = 서 있음, 1 = 걷는 속도 이상)
  */
-export function playerBoxes(id: number, pose: Pose): BoxInstance[] {
+export interface Walk {
+  distance: number;
+  amount: number;
+}
+
+const STANDING: Walk = { distance: 0, amount: 0 };
+
+/**
+ * @description 플레이어 한 명을 이루는 박스들 (머리, 몸통, 팔 둘, 다리 둘)
+ *
+ * 행렬은 오른쪽부터 적용된다. 모든 부위는 공통으로 "yaw만큼 돌리고(Ry) → 발 위치로 옮긴다(T)"를 거치고,
+ * 그 오른쪽에 부위마다 몸 안에서의 자리와 관절 회전이 붙는다.
+ *
+ * 관절이 있는 부위(머리, 팔, 다리)는 같은 모양을 따른다:
+ *   T(관절 위치) · R(관절 각도) · T(관절에서 부위 중심까지) · S(부위 크기)
+ * 큐브를 먼저 관절에서 떨어진 자리로 옮긴 뒤 돌려야 회전 중심이 큐브 중심이 아니라 관절(목, 어깨, 엉덩이)이 된다.
+ */
+export function playerBoxes(id: number, pose: Pose, walk: Walk = STANDING): BoxInstance[] {
   const [x, y, z] = pose.position;
-  const turn = mat4.rotationY(pose.yaw);
+  const root = mat4.multiply(mat4.translation(x, y, z), mat4.rotationY(pose.yaw));
+  const place = (...rest: Mat4[]): Mat4 => [root, ...rest].reduce(mat4.multiply);
   const shirt = playerColor(id);
+  const sleeve: Vec3 = [shirt[0] * 0.8, shirt[1] * 0.8, shirt[2] * 0.8];
 
-  const body = [
-    mat4.translation(x, y + BODY_HEIGHT / 2, z),
-    turn,
-    mat4.scaling(BODY_WIDTH, BODY_HEIGHT, BODY_DEPTH),
-  ].reduce(mat4.multiply);
+  // 팔다리 하나를 관절에서 아래로 매단다. 각도가 양수면 아래를 향한 팔다리 끝이 앞(-Z)으로 간다.
+  const limb = (jointX: number, jointY: number, angle: number): Mat4 =>
+    place(
+      mat4.translation(jointX, jointY, 0),
+      mat4.rotationX(angle),
+      mat4.translation(0, -LIMB_LENGTH / 2, 0),
+      mat4.scaling(LIMB_SIZE, LIMB_LENGTH, LIMB_SIZE),
+    );
 
-  const head = [
-    mat4.translation(x, y + BODY_HEIGHT, z), // 목
-    turn,
+  // 걸을 때 오른팔은 왼다리와, 왼팔은 오른다리와 같이 앞으로 나간다.
+  const swing = Math.sin((walk.distance / STRIDE_LENGTH) * Math.PI * 2) * MAX_SWING * walk.amount;
+  const side = (TORSO_WIDTH + LIMB_SIZE) / 2; // 어깨: 몸통 옆에 팔 굵기 반만큼 바깥
+  const hip = LIMB_SIZE / 2; // 다리: 몸통 아래에 두 개가 나란히
+
+  const torso = place(
+    mat4.translation(0, HIP_HEIGHT + TORSO_HEIGHT / 2, 0),
+    mat4.scaling(TORSO_WIDTH, TORSO_HEIGHT, TORSO_DEPTH),
+  );
+  const head = place(
+    mat4.translation(0, NECK_HEIGHT, 0),
     mat4.rotationX(pose.pitch),
-    mat4.translation(0, HEAD_SIZE / 2, 0), // 목 위로 머리 반 칸
+    mat4.translation(0, HEAD_SIZE / 2, 0),
     mat4.scaling(HEAD_SIZE, HEAD_SIZE, HEAD_SIZE),
-  ].reduce(mat4.multiply);
+  );
 
+  // 로컬 +X가 오른쪽이다 (앞이 -Z, 위가 +Y인 오른손 좌표계).
   return [
-    { model: body, color: shirt, frontColor: shirt },
+    { model: torso, color: shirt, frontColor: shirt },
     { model: head, color: HAIR, frontColor: SKIN },
+    { model: limb(side, NECK_HEIGHT, swing), color: sleeve, frontColor: sleeve }, // 오른팔
+    { model: limb(-side, NECK_HEIGHT, -swing), color: sleeve, frontColor: sleeve }, // 왼팔
+    { model: limb(hip, HIP_HEIGHT, -swing), color: PANTS, frontColor: PANTS }, // 오른다리
+    { model: limb(-hip, HIP_HEIGHT, swing), color: PANTS, frontColor: PANTS }, // 왼다리
   ];
 }
 
