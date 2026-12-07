@@ -8,7 +8,10 @@ import { DebugHud } from './debugHud';
 import { stats } from './stats';
 import { openLocalWorld, openStore, openTemporaryWorld, type OpenedWorld } from './localWorld';
 import { openRemoteWorld, randomNickname, serverUrl } from './remoteWorld';
-import { encodeSetBlock } from './protocol';
+import { encodeMove, encodeSetBlock, type Pose } from './protocol';
+import { PoseSender, type RemotePlayers } from './remotePlayers';
+import { playerBoxes } from './playerModel';
+import { NameTags } from './nameTags';
 import type { Vec3 } from './math';
 import type { World } from './world';
 import { WorldSaver } from './worldSaver';
@@ -49,6 +52,10 @@ interface GameSetup {
    * 로컬 월드는 바로 바꾸고, 서버 월드는 서버에 요청만 한다 (반영은 서버 응답이 올 때).
    */
   requestSetBlock: (x: number, y: number, z: number, type: BlockType) => void;
+  /** 같은 월드의 다른 플레이어들. 혼자 하는 로컬 월드면 null */
+  others: RemotePlayers | null;
+  /** 내 위치를 다른 플레이어들에게 알리는 함수. 로컬 월드면 null */
+  sendPose: ((pose: Pose) => void) | null;
 }
 
 /**
@@ -117,6 +124,8 @@ function localSetup({ world, record, store }: OpenedWorld): GameSetup {
     createSaver: store ? (getPlayerState) => new WorldSaver(store, world, record, getPlayerState) : null,
     exitLabel: store ? '저장 후 나가기' : '나가기 (저장되지 않음)',
     requestSetBlock: (x, y, z, type) => world.setBlock(x, y, z, type),
+    others: null,
+    sendPose: null,
   };
 }
 
@@ -126,7 +135,7 @@ function localSetup({ world, record, store }: OpenedWorld): GameSetup {
  * 저장은 서버의 일이라 createSaver가 없다. 지금은 서버도 메모리에만 두므로, 서버를 다시 시작하면 사라진다 (#31).
  */
 async function remoteSetup(server: string, worldId: string, nickname: string): Promise<GameSetup> {
-  const { world, welcome, connection } = await openRemoteWorld(serverUrl(server), worldId, nickname);
+  const { world, welcome, connection, players } = await openRemoteWorld(serverUrl(server), worldId, nickname);
   return {
     world,
     title: `서버 월드 ${worldId}`,
@@ -136,6 +145,8 @@ async function remoteSetup(server: string, worldId: string, nickname: string): P
     createSaver: null,
     exitLabel: '나가기',
     requestSetBlock: (x, y, z, type) => connection.send(encodeSetBlock(x, y, z, type)),
+    others: players,
+    sendPose: (pose) => connection.send(encodeMove(pose)),
   };
 }
 
@@ -221,6 +232,8 @@ async function startGame(canvas: HTMLCanvasElement, setup: GameSetup) {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
   const debugHud = new DebugHud(document.getElementById('debug')!);
+  const nameTags = new NameTags(document.getElementById('nametags')!);
+  const poseSender = setup.sendPose ? new PoseSender(setup.sendPose) : null;
 
   // 디버그 키는 포인터 잠금 여부와 상관없이 받는다 — 숫자를 보면서 마우스를 풀어 둘 때가 많다.
   document.addEventListener('keydown', (e) => {
@@ -260,9 +273,18 @@ async function startGame(canvas: HTMLCanvasElement, setup: GameSetup) {
 
     player.update(dt);
     hotbar.update(player.selectedBlock);
+    poseSender?.update(performance.now(), player.getFeetPosition(), player.yaw, player.pitch);
     // 조준 대상은 플레이어가 움직인 뒤에 구해야 이번 프레임 화면과 어긋나지 않는다.
     aimed = raycast(world, player.position, player.getForward(), REACH);
-    renderer.render(player, timestamp / 1000, aimed && aimed.block);
+    // 다른 플레이어의 위치는 받은 시각 기준이라, 같은 시계(performance.now)로 그릴 시각을 정한다.
+    const others = setup.others?.sample(performance.now()) ?? [];
+    renderer.render(
+      player,
+      timestamp / 1000,
+      aimed && aimed.block,
+      others.flatMap((o) => playerBoxes(o.id, o.pose)),
+    );
+    nameTags.update(others, renderer.viewProjection, player.position, canvas.clientWidth, canvas.clientHeight);
 
     // CPU 시간 = 이번 프레임에 JS가 일한 시간. GPU는 submit 이후 따로 일하므로 여기에 들어가지 않는다.
     stats.endFrame(frameMs, performance.now() - cpuStart);

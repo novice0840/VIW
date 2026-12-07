@@ -86,6 +86,58 @@ export const mat4 = {
     return m;
   },
 
+  // 아래 행렬들은 모두 열 우선(column-major)이다 — 배열의 0–3번이 첫 번째 열이다.
+  // WGSL의 mat4x4와 lookAt, multiply가 모두 이 순서라 그대로 GPU에 올릴 수 있다.
+  // 그래서 이동량은 12–14번(네 번째 열)에 들어간다.
+
+  translation(x: number, y: number, z: number): Mat4 {
+    const m = mat4.identity();
+    m[12] = x; m[13] = y; m[14] = z;
+    return m;
+  },
+
+  scaling(x: number, y: number, z: number): Mat4 {
+    const m = new Float32Array(16);
+    m[0] = x; m[5] = y; m[10] = z; m[15] = 1;
+    return m;
+  },
+
+  /**
+   * Y축 회전. 위에서 내려다볼 때 반시계 방향이 +다.
+   * (0, 0, -1)을 돌리면 (-sin a, 0, -cos a) — Player.getForward의 yaw와 같은 약속이다.
+   */
+  rotationY(a: number): Mat4 {
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    const m = mat4.identity();
+    m[0] = c; m[2] = -s;
+    m[8] = s; m[10] = c;
+    return m;
+  },
+
+  /**
+   * X축 회전. (0, 0, -1)을 돌리면 (0, sin a, -cos a) — 양수 pitch가 위를 보는 Player.getForward와 같다.
+   */
+  rotationX(a: number): Mat4 {
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    const m = mat4.identity();
+    m[5] = c; m[6] = s;
+    m[9] = -s; m[10] = c;
+    return m;
+  },
+
+  /** m × (x, y, z, w). 투영 행렬을 곱한 결과처럼 w가 1이 아닐 수 있어 네 값을 모두 돌려준다. */
+  transform(m: Mat4, v: [number, number, number, number]): [number, number, number, number] {
+    const [x, y, z, w] = v;
+    return [
+      m[0] * x + m[4] * y + m[8] * z + m[12] * w,
+      m[1] * x + m[5] * y + m[9] * z + m[13] * w,
+      m[2] * x + m[6] * y + m[10] * z + m[14] * w,
+      m[3] * x + m[7] * y + m[11] * z + m[15] * w,
+    ];
+  },
+
   multiply(a: Mat4, b: Mat4): Mat4 {
     const m = new Float32Array(16);
     for (let i = 0; i < 4; i++) {
