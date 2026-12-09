@@ -14,6 +14,14 @@ import kotlin.test.assertFailsWith
  */
 class ProtocolTest {
 
+    private companion object {
+        // 1.5 = 0x3ff8…, 20.0 = 0x4034…, -2.5 = 0xc004… (f64) / 0.5 = 0x3f000000, -0.25 = 0xbe800000 (f32)
+        val POSE = Pose(1.5, 20.0, -2.5, 0.5f, -0.25f)
+        const val POSE_HEX = "3ff8000000000000 4034000000000000 c004000000000000 3f000000 be800000"
+        val INFO = PlayerInfo(3, "가", POSE)
+        const val INFO_HEX = "00000003 0003 eab080 $POSE_HEX"
+    }
+
     private fun hex(text: String): ByteArray = HexFormat.of().parseHex(text.replace(" ", ""))
 
     private fun decode(text: String) = decodeClientMessage(ByteBuffer.wrap(hex(text)))
@@ -31,12 +39,28 @@ class ProtocolTest {
     }
 
     @Test
+    fun `Move는 발 위치 f64 세 개와 각도 f32 두 개다`() {
+        assertEquals(ClientMessage.Move(POSE), decode("04 $POSE_HEX"))
+    }
+
+    @Test
     fun `서버 메시지 바이트`() {
+        fun hexOf(bytes: ByteArray) = HexFormat.of().formatHex(bytes)
+        fun clean(text: String) = text.replace(" ", "")
+
         // 32.5 = 0x4040400000000000, 21.0 = 0x4035000000000000 (IEEE 754 double)
+        // 끝의 0000은 다른 플레이어 수(u16)다.
         assertEquals(
-            "81 00000007 fffffffe 4040400000000000 4035000000000000 4040400000000000".replace(" ", ""),
-            HexFormat.of().formatHex(ServerMessage.welcome(7, -2, 32.5, 21.0, 32.5)),
+            clean("81 00000007 fffffffe 4040400000000000 4035000000000000 4040400000000000 0000"),
+            hexOf(ServerMessage.welcome(7, -2, 32.5, 21.0, 32.5, emptyList())),
         )
+        assertEquals(
+            clean("81 00000007 fffffffe 4040400000000000 4035000000000000 4040400000000000 0001 $INFO_HEX"),
+            hexOf(ServerMessage.welcome(7, -2, 32.5, 21.0, 32.5, listOf(INFO))),
+        )
+        assertEquals(clean("84 $INFO_HEX"), hexOf(ServerMessage.playerJoin(INFO)))
+        assertEquals("8500000003", hexOf(ServerMessage.playerLeave(3)))
+        assertEquals(clean("86 00000003 $POSE_HEX"), hexOf(ServerMessage.playerState(3, POSE)))
         assertEquals(
             "82 00000001 ffffffff 010203".replace(" ", ""),
             HexFormat.of().formatHex(ServerMessage.chunkData(1, -1, byteArrayOf(1, 2, 3))),

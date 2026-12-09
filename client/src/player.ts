@@ -228,6 +228,10 @@ export class Player {
    * position은 눈 위치라서 발 위치에 눈 높이를 더해 둔다. 서버가 주는 스폰처럼 "어디에 서는가"는
    * 발 기준으로 정하는 게 자연스럽고, 눈 높이는 Player만 알면 된다.
    */
+  getFeetPosition(): Vec3 {
+    return [this.position[0], this.position[1] - this.eyeHeight, this.position[2]];
+  }
+
   placeFeetAt(feet: Vec3) {
     this.position = [feet[0], feet[1] + this.eyeHeight, feet[2]];
     this.velocityY = 0;

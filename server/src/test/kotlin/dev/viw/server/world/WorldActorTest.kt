@@ -1,6 +1,7 @@
 package dev.viw.server.world
 
-import dev.viw.server.net.MessageType
+import dev.viw.server.net.ServerMessageType
+import dev.viw.server.net.Pose
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -35,11 +36,14 @@ private class FakeLink : PlayerLink {
     fun ofType(type: Byte): List<ByteArray> = synchronized(messages) { messages.filter { it[0] == type } }
 
     /** 받은 BlockUpdate를 "x,y,z=block" 문자열로 */
-    fun blockUpdates(): List<String> = ofType(MessageType.BLOCK_UPDATE).map {
+    fun blockUpdates(): List<String> = ofType(ServerMessageType.BLOCK_UPDATE).map {
         val buf = ByteBuffer.wrap(it, 1, it.size - 1)
         "${buf.getInt()},${buf.getInt()},${buf.getInt()}=${buf.get()}"
     }
 }
+
+/** Welcome 메시지의 다른 플레이어 수 (스폰 위치 다음의 u16) */
+private fun ByteArray.otherCount(): Int = ByteBuffer.wrap(this).getShort(1 + 4 + 4 + 8 * 3).toInt()
 
 private fun player(id: Int) = Player(id, "p$id", FakeLink())
 
@@ -68,7 +72,7 @@ class WorldActorTest {
         world.join(p)
         runCurrent()
 
-        val welcome = ByteBuffer.wrap(p.fake.ofType(MessageType.WELCOME).single(), 1, 4 + 4 + 8 * 3)
+        val welcome = ByteBuffer.wrap(p.fake.ofType(ServerMessageType.WELCOME).single(), 1, 4 + 4 + 8 * 3)
         assertEquals(1, welcome.getInt())
         assertEquals(42, welcome.getInt())
         val x = welcome.getDouble()
@@ -89,7 +93,7 @@ class WorldActorTest {
         world.requestChunk(p, -3, 5)
         runCurrent()
 
-        val data = p.fake.ofType(MessageType.CHUNK_DATA).single()
+        val data = p.fake.ofType(ServerMessageType.CHUNK_DATA).single()
         val buf = ByteBuffer.wrap(data)
         buf.get()
         assertEquals(-3, buf.getInt())
@@ -193,7 +197,86 @@ class WorldActorTest {
         players.forEach { world.requestChunk(it, 9, 9) }
         runCurrent()
 
-        players.forEach { assertEquals(1, it.fake.ofType(MessageType.CHUNK_DATA).size) }
+        players.forEach { assertEquals(1, it.fake.ofType(ServerMessageType.CHUNK_DATA).size) }
+    }
+
+    @Test
+    fun `새로 온 플레이어는 기존 접속자를 Welcome으로, 기존 접속자는 새 플레이어를 PlayerJoin으로 안다`() = runTest {
+        val world = world()
+        val (a, b) = listOf(player(1), player(2))
+        world.join(a)
+        runCurrent()
+        world.join(b)
+        runCurrent()
+
+        // a의 Welcome에는 아무도 없고(u16 0), b의 Welcome에는 a 한 명이 있다
+        assertEquals(0, a.fake.ofType(ServerMessageType.WELCOME).single().otherCount())
+        assertEquals(1, b.fake.ofType(ServerMessageType.WELCOME).single().otherCount())
+        // a는 b가 들어왔다는 알림을 받고, b는 자기 자신의 입장 알림을 받지 않는다
+        assertEquals(listOf(2), a.fake.ofType(ServerMessageType.PLAYER_JOIN).map { ByteBuffer.wrap(it, 1, 4).int })
+        assertEquals(emptyList(), b.fake.ofType(ServerMessageType.PLAYER_JOIN))
+    }
+
+    @Test
+    fun `위치는 보낸 사람을 뺀 모두에게 중계된다`() = runTest {
+        val world = world()
+        val (a, b, c) = listOf(player(1), player(2), player(3))
+        listOf(a, b, c).forEach(world::join)
+        runCurrent()
+
+        world.move(a, Pose(1.0, 2.0, 3.0, 0.5f, 0.25f))
+        runCurrent()
+
+        assertEquals(emptyList(), a.fake.ofType(ServerMessageType.PLAYER_STATE))
+        for (other in listOf(b, c)) {
+            val state = ByteBuffer.wrap(other.fake.ofType(ServerMessageType.PLAYER_STATE).single(), 1, 36)
+            assertEquals(1, state.int)
+            assertEquals(listOf(1.0, 2.0, 3.0), listOf(state.double, state.double, state.double))
+            assertEquals(listOf(0.5f, 0.25f), listOf(state.float, state.float))
+        }
+    }
+
+    @Test
+    fun `숫자가 아닌 위치는 중계하지 않는다`() = runTest {
+        val world = world()
+        val (a, b) = listOf(player(1), player(2))
+        listOf(a, b).forEach(world::join)
+        runCurrent()
+
+        world.move(a, Pose(Double.NaN, 2.0, 3.0, 0f, 0f))
+        world.move(a, Pose(1.0, 2.0, 3.0, Float.POSITIVE_INFINITY, 0f))
+        runCurrent()
+
+        assertEquals(emptyList(), b.fake.ofType(ServerMessageType.PLAYER_STATE))
+    }
+
+    @Test
+    fun `나중에 들어온 플레이어는 기존 접속자의 마지막 위치를 받는다`() = runTest {
+        val world = world()
+        val (a, b) = listOf(player(1), player(2))
+        world.join(a)
+        world.move(a, Pose(100.0, 30.0, -50.0, 1f, 0f))
+        world.join(b)
+        runCurrent()
+
+        val welcome = ByteBuffer.wrap(b.fake.ofType(ServerMessageType.WELCOME).single())
+        welcome.position(1 + 4 + 4 + 8 * 3 + 2) // 접속자 목록의 첫 항목
+        assertEquals(1, welcome.int)
+        welcome.position(welcome.position() + 2 + "p1".length) // 닉네임 건너뛰기
+        assertEquals(listOf(100.0, 30.0, -50.0), listOf(welcome.double, welcome.double, welcome.double))
+    }
+
+    @Test
+    fun `나가면 남은 플레이어에게 알린다`() = runTest {
+        val world = world()
+        val (a, b) = listOf(player(1), player(2))
+        listOf(a, b).forEach(world::join)
+        runCurrent()
+
+        world.leave(a)
+        runCurrent()
+
+        assertEquals(listOf(1), b.fake.ofType(ServerMessageType.PLAYER_LEAVE).map { ByteBuffer.wrap(it, 1, 4).int })
     }
 
     /**
@@ -212,7 +295,7 @@ class WorldActorTest {
             world.requestChunk(a, 0, 0)
             world.requestChunk(b, 0, 0)
             withTimeout(5_000) {
-                while (a.fake.ofType(MessageType.CHUNK_DATA).isEmpty() || b.fake.ofType(MessageType.CHUNK_DATA).isEmpty()) {
+                while (a.fake.ofType(ServerMessageType.CHUNK_DATA).isEmpty() || b.fake.ofType(ServerMessageType.CHUNK_DATA).isEmpty()) {
                     delay(10)
                 }
             }
