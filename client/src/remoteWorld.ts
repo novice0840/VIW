@@ -1,7 +1,7 @@
 import { RemoteChunkSource } from './chunkSource';
 import { ServerConnection } from './connection';
 import {
-  MessageType,
+  ServerMessageType,
   encodeChunkRequest,
   encodeJoin,
   type ServerMessage,
@@ -60,24 +60,24 @@ export async function openRemoteWorld(url: string, worldId: string, nickname: st
   const welcome = await new Promise<Welcome>((resolve, reject) => {
     connection.onMessage = (message: ServerMessage) => {
       switch (message.type) {
-        case MessageType.Welcome:
+        case ServerMessageType.Welcome:
           for (const other of message.others) players.add(other, performance.now());
           resolve(message);
           break;
-        case MessageType.ChunkData:
+        case ServerMessageType.ChunkData:
           source.receive(message.cx, message.cz, message.bytes);
           break;
-        case MessageType.BlockUpdate:
+        case ServerMessageType.BlockUpdate:
           // 서버는 이 청크를 받아 간 클라이언트에게만 알린다. 메시지는 보낸 순서대로 오므로 청크가 이미 있다.
           world.setBlock(message.x, message.y, message.z, message.block);
           break;
-        case MessageType.PlayerJoin:
+        case ServerMessageType.PlayerJoin:
           players.add(message.player, performance.now());
           break;
-        case MessageType.PlayerLeave:
+        case ServerMessageType.PlayerLeave:
           players.remove(message.id);
           break;
-        case MessageType.PlayerState:
+        case ServerMessageType.PlayerState:
           players.push(message.id, message.pose, performance.now());
           break;
       }

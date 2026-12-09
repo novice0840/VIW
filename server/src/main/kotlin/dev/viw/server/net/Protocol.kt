@@ -22,14 +22,19 @@ import java.nio.charset.StandardCharsets
 //   위치는 큰 좌표에서도 정밀해야 해서 f64, 각도는 화면에 그릴 용도라 f32면 충분하다.
 // - 플레이어 정보: [id i32][닉네임 문자열][포즈]
 
-object MessageType {
-    // 클라이언트 → 서버 (0x01–0x7f)
+// 메시지 타입 바이트. 방향마다 객체를 나눠 쓰는 곳에서 누가 보내는 메시지인지 이름으로 드러나게 한다.
+// 값의 범위도 방향마다 나눠 두었다 — 바이트를 덤프해 볼 때 누가 보냈는지 바로 보인다.
+
+/** 클라이언트 → 서버 (0x01–0x7f) */
+object ClientMessageType {
     const val JOIN: Byte = 0x01
     const val CHUNK_REQUEST: Byte = 0x02
     const val SET_BLOCK: Byte = 0x03
     const val MOVE: Byte = 0x04
+}
 
-    // 서버 → 클라이언트 (0x81–0xff). 방향마다 범위를 나눠 두면 바이트를 덤프해 볼 때 누가 보냈는지 바로 보인다.
+/** 서버 → 클라이언트 (0x81–0xff) */
+object ServerMessageType {
     // Kotlin Byte는 -128–127이라 0x81 같은 값은 toByte()로 넘쳐 들어가게 해야 한다 (비트는 같다).
     const val WELCOME: Byte = 0x81.toByte()
     const val CHUNK_DATA: Byte = 0x82.toByte()
@@ -77,10 +82,10 @@ fun decodeClientMessage(payload: ByteBuffer): ClientMessage {
     val buf = payload.duplicate().order(ByteOrder.BIG_ENDIAN)
     val message = try {
         when (val type = buf.get()) {
-            MessageType.JOIN -> ClientMessage.Join(buf.getString(), buf.getString())
-            MessageType.CHUNK_REQUEST -> ClientMessage.ChunkRequest(buf.getInt(), buf.getInt())
-            MessageType.SET_BLOCK -> ClientMessage.SetBlock(buf.getInt(), buf.getInt(), buf.getInt(), buf.get())
-            MessageType.MOVE -> ClientMessage.Move(buf.getPose())
+            ClientMessageType.JOIN -> ClientMessage.Join(buf.getString(), buf.getString())
+            ClientMessageType.CHUNK_REQUEST -> ClientMessage.ChunkRequest(buf.getInt(), buf.getInt())
+            ClientMessageType.SET_BLOCK -> ClientMessage.SetBlock(buf.getInt(), buf.getInt(), buf.getInt(), buf.get())
+            ClientMessageType.MOVE -> ClientMessage.Move(buf.getPose())
             else -> throw ProtocolException("알 수 없는 메시지 타입 0x%02x".format(type))
         }
     } catch (e: BufferUnderflowException) {
@@ -102,7 +107,7 @@ object ServerMessage {
         val infos = others.map { it to it.nickname.toByteArray(StandardCharsets.UTF_8) }
         val size = 1 + 4 + 4 + 8 * 3 + 2 + infos.sumOf { (_, name) -> playerInfoSize(name) }
         val buf = ByteBuffer.allocate(size)
-            .put(MessageType.WELCOME)
+            .put(ServerMessageType.WELCOME)
             .putInt(playerId)
             .putInt(seed)
             .putDouble(spawnX)
@@ -116,17 +121,17 @@ object ServerMessage {
     fun playerJoin(info: PlayerInfo): ByteArray {
         val name = info.nickname.toByteArray(StandardCharsets.UTF_8)
         return ByteBuffer.allocate(1 + playerInfoSize(name))
-            .put(MessageType.PLAYER_JOIN)
+            .put(ServerMessageType.PLAYER_JOIN)
             .putPlayerInfo(info, name)
             .array()
     }
 
     fun playerLeave(id: Int): ByteArray =
-        ByteBuffer.allocate(1 + 4).put(MessageType.PLAYER_LEAVE).putInt(id).array()
+        ByteBuffer.allocate(1 + 4).put(ServerMessageType.PLAYER_LEAVE).putInt(id).array()
 
     fun playerState(id: Int, pose: Pose): ByteArray =
         ByteBuffer.allocate(1 + 4 + POSE_SIZE)
-            .put(MessageType.PLAYER_STATE)
+            .put(ServerMessageType.PLAYER_STATE)
             .putInt(id)
             .putPose(pose)
             .array()
@@ -134,7 +139,7 @@ object ServerMessage {
     /** @param chunkBytes encodeChunk가 만든 바이트. 메시지의 나머지 전부가 청크다. */
     fun chunkData(cx: Int, cz: Int, chunkBytes: ByteArray): ByteArray =
         ByteBuffer.allocate(1 + 4 + 4 + chunkBytes.size)
-            .put(MessageType.CHUNK_DATA)
+            .put(ServerMessageType.CHUNK_DATA)
             .putInt(cx)
             .putInt(cz)
             .put(chunkBytes)
@@ -142,7 +147,7 @@ object ServerMessage {
 
     fun blockUpdate(x: Int, y: Int, z: Int, block: Byte): ByteArray =
         ByteBuffer.allocate(1 + 4 * 3 + 1)
-            .put(MessageType.BLOCK_UPDATE)
+            .put(ServerMessageType.BLOCK_UPDATE)
             .putInt(x)
             .putInt(y)
             .putInt(z)

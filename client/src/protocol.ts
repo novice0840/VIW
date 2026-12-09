@@ -17,13 +17,19 @@ import type { Vec3 } from './math';
 // - 포즈: [발 위치 x, y, z f64][yaw f32][pitch f32] = 32바이트
 // - 플레이어 정보: [id i32][닉네임 문자열][포즈]
 
-export const enum MessageType {
-  // 클라이언트 → 서버
+// 메시지 타입 바이트. 방향마다 enum을 나눠, 쓰는 곳에서 누가 보내는 메시지인지 이름으로 드러나게 한다.
+// enum은 저마다 고유한 타입이라, 서버 메시지를 고르는 switch에 클라이언트 타입을 넣으면 컴파일 에러가 난다.
+
+/** 클라이언트 → 서버 (0x01–0x7f) */
+export const enum ClientMessageType {
   Join = 0x01,
   ChunkRequest = 0x02,
   SetBlock = 0x03,
   Move = 0x04,
-  // 서버 → 클라이언트
+}
+
+/** 서버 → 클라이언트 (0x81–0xff) */
+export const enum ServerMessageType {
   Welcome = 0x81,
   ChunkData = 0x82,
   BlockUpdate = 0x83,
@@ -46,7 +52,7 @@ export interface PlayerInfo {
 }
 
 export interface Welcome {
-  type: MessageType.Welcome;
+  type: ServerMessageType.Welcome;
   playerId: number;
   seed: number;
   /** 서버가 정한 스폰 위치 (발 위치) */
@@ -56,7 +62,7 @@ export interface Welcome {
 }
 
 export interface ChunkData {
-  type: MessageType.ChunkData;
+  type: ServerMessageType.ChunkData;
   cx: number;
   cz: number;
   /** chunkCodec 형식의 청크 바이트 — decodeChunk로 읽는다 */
@@ -64,7 +70,7 @@ export interface ChunkData {
 }
 
 export interface BlockUpdate {
-  type: MessageType.BlockUpdate;
+  type: ServerMessageType.BlockUpdate;
   x: number;
   y: number;
   z: number;
@@ -72,17 +78,17 @@ export interface BlockUpdate {
 }
 
 export interface PlayerJoin {
-  type: MessageType.PlayerJoin;
+  type: ServerMessageType.PlayerJoin;
   player: PlayerInfo;
 }
 
 export interface PlayerLeave {
-  type: MessageType.PlayerLeave;
+  type: ServerMessageType.PlayerLeave;
   id: number;
 }
 
 export interface PlayerState {
-  type: MessageType.PlayerState;
+  type: ServerMessageType.PlayerState;
   id: number;
   pose: Pose;
 }
@@ -99,7 +105,7 @@ export function encodeJoin(nickname: string, worldId: string): Uint8Array {
   const name = encodeString(nickname);
   const world = encodeString(worldId);
   const bytes = new Uint8Array(1 + name.length + world.length);
-  bytes[0] = MessageType.Join;
+  bytes[0] = ClientMessageType.Join;
   bytes.set(name, 1);
   bytes.set(world, 1 + name.length);
   return bytes;
@@ -107,7 +113,7 @@ export function encodeJoin(nickname: string, worldId: string): Uint8Array {
 
 export function encodeChunkRequest(cx: number, cz: number): Uint8Array {
   const view = new DataView(new ArrayBuffer(1 + 4 + 4));
-  view.setUint8(0, MessageType.ChunkRequest);
+  view.setUint8(0, ClientMessageType.ChunkRequest);
   view.setInt32(1, cx);
   view.setInt32(5, cz);
   return new Uint8Array(view.buffer);
@@ -115,7 +121,7 @@ export function encodeChunkRequest(cx: number, cz: number): Uint8Array {
 
 export function encodeSetBlock(x: number, y: number, z: number, block: BlockType): Uint8Array {
   const view = new DataView(new ArrayBuffer(1 + 4 * 3 + 1));
-  view.setUint8(0, MessageType.SetBlock);
+  view.setUint8(0, ClientMessageType.SetBlock);
   view.setInt32(1, x);
   view.setInt32(5, y);
   view.setInt32(9, z);
@@ -125,7 +131,7 @@ export function encodeSetBlock(x: number, y: number, z: number, block: BlockType
 
 export function encodeMove(pose: Pose): Uint8Array {
   const view = new DataView(new ArrayBuffer(1 + POSE_SIZE));
-  view.setUint8(0, MessageType.Move);
+  view.setUint8(0, ClientMessageType.Move);
   view.setFloat64(1, pose.position[0]);
   view.setFloat64(9, pose.position[1]);
   view.setFloat64(17, pose.position[2]);
@@ -145,7 +151,7 @@ export function decodeServerMessage(buffer: ArrayBuffer): ServerMessage {
   let message: ServerMessage;
 
   switch (type) {
-    case MessageType.Welcome: {
+    case ServerMessageType.Welcome: {
       const playerId = r.i32();
       const seed = r.i32();
       const spawn: Vec3 = [r.f64(), r.f64(), r.f64()];
@@ -153,20 +159,20 @@ export function decodeServerMessage(buffer: ArrayBuffer): ServerMessage {
       message = { type, playerId, seed, spawn, others };
       break;
     }
-    case MessageType.ChunkData:
+    case ServerMessageType.ChunkData:
       // 나머지 바이트 전부가 청크다. 복사하지 않고 같은 버퍼를 가리키는 뷰라, decodeChunk가 블록 배열을 복사해 간다.
       message = { type, cx: r.i32(), cz: r.i32(), bytes: r.rest() };
       break;
-    case MessageType.BlockUpdate:
+    case ServerMessageType.BlockUpdate:
       message = { type, x: r.i32(), y: r.i32(), z: r.i32(), block: r.u8() };
       break;
-    case MessageType.PlayerJoin:
+    case ServerMessageType.PlayerJoin:
       message = { type, player: r.playerInfo() };
       break;
-    case MessageType.PlayerLeave:
+    case ServerMessageType.PlayerLeave:
       message = { type, id: r.i32() };
       break;
-    case MessageType.PlayerState:
+    case ServerMessageType.PlayerState:
       message = { type, id: r.i32(), pose: r.pose() };
       break;
     default:

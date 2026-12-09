@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BlockType } from './block';
 import {
-  MessageType,
+  ServerMessageType,
   decodeServerMessage,
   encodeChunkRequest,
   encodeJoin,
@@ -51,7 +51,7 @@ describe('서버 메시지 디코딩', () => {
     // 32.5 = 0x4040400000000000, 21.0 = 0x4035000000000000 (IEEE 754 double). 끝의 u16은 다른 플레이어 수다.
     const head = '81 00000007 fffffffe 4040400000000000 4035000000000000 4040400000000000';
     expect(decodeServerMessage(fromHex(`${head} 0000`))).toEqual({
-      type: MessageType.Welcome,
+      type: ServerMessageType.Welcome,
       playerId: 7,
       seed: -2,
       spawn: [32.5, 21, 32.5],
@@ -61,10 +61,10 @@ describe('서버 메시지 디코딩', () => {
   });
 
   it('PlayerJoin, PlayerLeave, PlayerState', () => {
-    expect(decodeServerMessage(fromHex(`84 ${INFO_HEX}`))).toEqual({ type: MessageType.PlayerJoin, player: INFO });
-    expect(decodeServerMessage(fromHex('85 00000003'))).toEqual({ type: MessageType.PlayerLeave, id: 3 });
+    expect(decodeServerMessage(fromHex(`84 ${INFO_HEX}`))).toEqual({ type: ServerMessageType.PlayerJoin, player: INFO });
+    expect(decodeServerMessage(fromHex('85 00000003'))).toEqual({ type: ServerMessageType.PlayerLeave, id: 3 });
     expect(decodeServerMessage(fromHex(`86 00000003 ${POSE_HEX}`))).toEqual({
-      type: MessageType.PlayerState,
+      type: ServerMessageType.PlayerState,
       id: 3,
       pose: POSE,
     });
@@ -72,13 +72,13 @@ describe('서버 메시지 디코딩', () => {
 
   it('ChunkData는 나머지 바이트 전부가 청크다', () => {
     const message = decodeServerMessage(fromHex('82 00000001 ffffffff 010203'));
-    expect(message).toMatchObject({ type: MessageType.ChunkData, cx: 1, cz: -1 });
-    expect(message.type === MessageType.ChunkData && [...message.bytes]).toEqual([1, 2, 3]);
+    expect(message).toMatchObject({ type: ServerMessageType.ChunkData, cx: 1, cz: -1 });
+    expect(message.type === ServerMessageType.ChunkData && [...message.bytes]).toEqual([1, 2, 3]);
   });
 
   it('BlockUpdate', () => {
     expect(decodeServerMessage(fromHex('83 ffffffef 00000005 0000012c 00'))).toEqual({
-      type: MessageType.BlockUpdate,
+      type: ServerMessageType.BlockUpdate,
       x: -17,
       y: 5,
       z: 300,
