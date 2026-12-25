@@ -72,6 +72,14 @@
       white-space: pre;
       pointer-events: none;
     }
+    /* 다른 플레이어 닉네임 — 위치는 JS가 매 프레임 transform으로 옮긴다 */
+    #nametags { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+    .nametag {
+      position: absolute; left: 0; top: 0;
+      padding: 1px 6px;
+      background: rgba(0,0,0,0.45);
+      color: #fff; font: 13px monospace; white-space: nowrap;
+    }
     /* 시작 화면과 일시정지 메뉴 — 둘 다 화면 전체를 덮는 오버레이다 */
     .overlay {
       display: none;
@@ -124,6 +132,7 @@
   <div id="block-name"></div>
   <div id="hotbar"></div>
   <div id="debug"></div>
+  <div id="nametags"></div>
 
   <!-- 시작 화면: 주소에 ?world=가 없을 때 보인다. 목록은 worldMenu.ts가 채운다 -->
   <div id="world-menu" class="overlay">

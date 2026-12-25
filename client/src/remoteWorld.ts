@@ -1,12 +1,13 @@
 import { RemoteChunkSource } from './chunkSource';
 import { ServerConnection } from './connection';
 import {
-  MessageType,
+  ServerMessageType,
   encodeChunkRequest,
   encodeJoin,
   type ServerMessage,
   type Welcome,
 } from './protocol';
+import { RemotePlayers } from './remotePlayers';
 import { World } from './world';
 
 // 서버의 MAX_NICKNAME_LENGTH와 같다. 넘으면 서버가 연결을 끊는다.
@@ -16,6 +17,8 @@ export interface RemoteWorld {
   world: World;
   welcome: Welcome;
   connection: ServerConnection;
+  /** 같은 월드의 다른 플레이어들. 나는 들어 있지 않다. */
+  players: RemotePlayers;
 }
 
 /**
@@ -46,24 +49,36 @@ export function randomNickname(): string {
  * - 블록: 플레이어의 변경은 SetBlock으로 요청만 한다. 서버가 반영한 결과(BlockUpdate)가 오면 그때
  *   World에 넣는다 — 본인이 바꾼 블록도 이 경로로 들어온다. 그래서 World에 들어오는 블록 변경은
  *   전부 서버가 확정한 것이고, 서버로 다시 보낼 일이 없다.
+ * - 다른 플레이어: Welcome의 접속자 목록으로 시작해, PlayerJoin/Leave/State로 갱신한다.
  */
 export async function openRemoteWorld(url: string, worldId: string, nickname: string): Promise<RemoteWorld> {
   const connection = await ServerConnection.open(url);
   const source = new RemoteChunkSource((cx, cz) => connection.send(encodeChunkRequest(cx, cz)));
   const world = new World(source);
+  const players = new RemotePlayers();
 
   const welcome = await new Promise<Welcome>((resolve, reject) => {
     connection.onMessage = (message: ServerMessage) => {
       switch (message.type) {
-        case MessageType.Welcome:
+        case ServerMessageType.Welcome:
+          for (const other of message.others) players.add(other, performance.now());
           resolve(message);
           break;
-        case MessageType.ChunkData:
+        case ServerMessageType.ChunkData:
           source.receive(message.cx, message.cz, message.bytes);
           break;
-        case MessageType.BlockUpdate:
+        case ServerMessageType.BlockUpdate:
           // 서버는 이 청크를 받아 간 클라이언트에게만 알린다. 메시지는 보낸 순서대로 오므로 청크가 이미 있다.
           world.setBlock(message.x, message.y, message.z, message.block);
+          break;
+        case ServerMessageType.PlayerJoin:
+          players.add(message.player, performance.now());
+          break;
+        case ServerMessageType.PlayerLeave:
+          players.remove(message.id);
+          break;
+        case ServerMessageType.PlayerState:
+          players.push(message.id, message.pose, performance.now());
           break;
       }
     };
@@ -71,11 +86,13 @@ export async function openRemoteWorld(url: string, worldId: string, nickname: st
       console.warn(`서버와 연결이 끊겼다: ${reason}`);
       // 기다리던 청크는 다시 오지 않는다. 실패로 끝내 World가 기다리지 않게 한다.
       source.failAll(new Error(`서버와 연결이 끊겼다: ${reason}`));
+      // 더는 위치가 오지 않는다. 마지막 자리에 멈춘 채 남아 있지 않게 지운다.
+      players.clear();
       // Welcome을 받은 뒤라면 이미 resolve되어 아무 일도 일어나지 않는다.
       reject(new Error(`월드에 들어가지 못했다: ${reason}`));
     };
     connection.send(encodeJoin(nickname.slice(0, MAX_NICKNAME_LENGTH), worldId));
   });
 
-  return { world, welcome, connection };
+  return { world, welcome, connection, players };
 }

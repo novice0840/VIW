@@ -1,7 +1,9 @@
-import { mat4, type Vec3 } from './math';
+import { mat4, type Mat4, type Vec3 } from './math';
 import BLOCK_WGSL from './shaders/block.wgsl';
 import SKY_WGSL from './shaders/sky.wgsl';
 import HIGHLIGHT_WGSL from './shaders/highlight.wgsl';
+import ENTITY_WGSL from './shaders/entity.wgsl';
+import { CUBE_FLOATS_PER_VERTEX, buildUnitCube, type BoxInstance } from './playerModel';
 import { Player } from './player';
 import { CHUNK_SIZE, FLOATS_PER_VERTEX, chunkKey } from './chunk';
 import { World } from './world';
@@ -33,6 +35,10 @@ const CUBE_EDGES = new Float32Array([
 // 외곽선이 블록 표면과 정확히 겹치면 z-fighting으로 선이 깜빡인다.
 // 큐브를 아주 살짝 부풀려 표면보다 앞에 오게 한다.
 const HIGHLIGHT_EXPAND = 0.002;
+
+// 엔티티 박스 하나의 인스턴스 데이터: 모델 행렬(16) + 색(3) + 앞면 색(3)
+const INSTANCE_FLOATS = 16 + 3 + 3;
+const UNIT_CUBE = buildUnitCube();
 
 /**
  * @description 청크(chunk) 하나를 화면에 그리는 데 필요한 GPU 정보를 묶은 구조
@@ -79,6 +85,7 @@ export class Renderer {
   private blockPipeline!: GPURenderPipeline;
   private skyPipeline!: GPURenderPipeline;
   private highlightPipeline!: GPURenderPipeline;
+  private entityPipeline!: GPURenderPipeline;
 
   // 하이라이트는 매 프레임 위치가 바뀌므로 버퍼를 재생성하지 않고 하나를 계속 덮어쓴다.
   private highlightBuffer!: GPUBuffer;
@@ -88,6 +95,15 @@ export class Renderer {
   private globalBindGroup!: GPUBindGroup;
   private highlightBindGroup!: GPUBindGroup;
   private atlasBindGroup!: GPUBindGroup;
+  private entityBindGroup!: GPUBindGroup;
+
+  // 엔티티: 큐브 정점은 한 번 올려 두고, 박스별 데이터만 매 프레임 덮어쓴다.
+  private cubeBuffer!: GPUBuffer;
+  private instanceBuffer: GPUBuffer | null = null;
+  private instanceData = new Float32Array(0);
+
+  // 마지막으로 그린 프레임의 viewProj. 닉네임 라벨을 같은 카메라로 화면에 투영하는 데 쓴다.
+  private viewProj: Mat4 = mat4.identity();
 
   private chunkMeshes = new Map<string, ChunkMesh>();
   private gpuTimer: GpuTimer | null = null;
@@ -143,13 +159,20 @@ export class Renderer {
     return this.gpuTimer !== null;
   }
 
+  /** 마지막으로 그린 프레임의 viewProj 행렬 */
+  get viewProjection(): Mat4 {
+    return this.viewProj;
+  }
+
   /**
    * @param highlightBlock 조준 중인 블록 좌표. 조준 대상이 없으면 null이라 외곽선을 건너뛴다.
+   * @param boxes 블록 말고 따로 그릴 박스들 (다른 플레이어)
    */
-  render(player: Player, _time: number, highlightBlock: Vec3 | null = null) {
+  render(player: Player, _time: number, highlightBlock: Vec3 | null = null, boxes: BoxInstance[] = []) {
     const view = player.getViewMatrix();
     const proj = player.getProjectionMatrix(this.aspect);
     const viewProj = mat4.multiply(proj, view);
+    this.viewProj = viewProj;
 
     // Sun direction (slightly angled)
     const sunDir = [0.4, 0.8, 0.3];
@@ -224,6 +247,11 @@ export class Renderer {
       }
     }
 
+    // 엔티티는 블록과 같은 깊이 버퍼를 써서 벽 뒤에 있으면 가려진다.
+    if (boxes.length > 0) {
+      this.drawEntities(pass, boxes);
+    }
+
     // Highlight (조준 블록 외곽선) — 블록 위에 덮어 그려야 하므로 마지막에
     if (highlightBlock) {
       this.drawHighlight(pass, highlightBlock);
@@ -289,6 +317,39 @@ export class Renderer {
     pass.setBindGroup(0, this.highlightBindGroup);
     pass.setVertexBuffer(0, this.highlightBuffer);
     pass.draw(CUBE_EDGES.length / 3);
+  }
+
+  /**
+   * @description 박스들을 인스턴싱으로 한 번에 그리는 함수
+   *
+   * 박스마다 draw를 부르지 않는다. 박스별 데이터를 인스턴스 버퍼에 나란히 쓰고 draw(36, 박스 수) 한 번으로 그린다.
+   * 버퍼가 모자라면 두 배로 키워 다시 만든다 — 사람이 들어올 때마다 조금씩 키우면 매번 새로 만들게 된다.
+   */
+  private drawEntities(pass: GPURenderPassEncoder, boxes: BoxInstance[]) {
+    const needed = boxes.length * INSTANCE_FLOATS;
+    if (this.instanceData.length < needed) {
+      this.instanceBuffer?.destroy();
+      this.instanceData = new Float32Array(Math.max(needed, this.instanceData.length * 2));
+      this.instanceBuffer = this.device.createBuffer({
+        size: this.instanceData.byteLength,
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      });
+    }
+
+    boxes.forEach((box, i) => {
+      const at = i * INSTANCE_FLOATS;
+      this.instanceData.set(box.model, at);
+      this.instanceData.set(box.color, at + 16);
+      this.instanceData.set(box.frontColor, at + 19);
+    });
+    // 이번 프레임에 쓴 부분만 올린다. 데이터가 TypedArray면 뒤의 두 인자(시작, 크기)는 바이트가 아니라 원소 개수다.
+    this.device.queue.writeBuffer(this.instanceBuffer!, 0, this.instanceData, 0, needed);
+
+    pass.setPipeline(this.entityPipeline);
+    pass.setBindGroup(0, this.entityBindGroup);
+    pass.setVertexBuffer(0, this.cubeBuffer);
+    pass.setVertexBuffer(1, this.instanceBuffer!);
+    pass.draw(UNIT_CUBE.length / CUBE_FLOATS_PER_VERTEX, boxes.length);
   }
 
   /**
@@ -405,6 +466,51 @@ export class Renderer {
       },
       primitive: { topology: 'line-list' },
     });
+
+    // Entity pipeline (다른 플레이어 박스)
+    const entityModule = this.device.createShaderModule({ code: ENTITY_WGSL });
+    this.entityPipeline = this.device.createRenderPipeline({
+      layout: 'auto',
+      vertex: {
+        module: entityModule,
+        entryPoint: 'vs_main',
+        buffers: [
+          {
+            // 0번: 큐브 정점. position(3) + normal(3)
+            arrayStride: CUBE_FLOATS_PER_VERTEX * 4,
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: 'float32x3' }, // position
+              { shaderLocation: 1, offset: 12, format: 'float32x3' }, // normal
+            ],
+          },
+          {
+            // 1번: 박스별 데이터. stepMode 'instance'라 정점이 아니라 인스턴스가 바뀔 때 다음 칸으로 넘어간다.
+            arrayStride: INSTANCE_FLOATS * 4,
+            stepMode: 'instance',
+            attributes: [
+              // 모델 행렬의 열 네 개 (열 하나 = vec4 = 16바이트)
+              { shaderLocation: 2, offset: 0, format: 'float32x4' },
+              { shaderLocation: 3, offset: 16, format: 'float32x4' },
+              { shaderLocation: 4, offset: 32, format: 'float32x4' },
+              { shaderLocation: 5, offset: 48, format: 'float32x4' },
+              { shaderLocation: 6, offset: 64, format: 'float32x3' }, // color
+              { shaderLocation: 7, offset: 76, format: 'float32x3' }, // frontColor
+            ],
+          },
+        ],
+      },
+      fragment: {
+        module: entityModule,
+        entryPoint: 'fs_main',
+        targets: [{ format: this.format }],
+      },
+      depthStencil: {
+        format: 'depth24plus',
+        depthWriteEnabled: true,
+        depthCompare: 'less',
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'back' },
+    });
   }
 
   private createUniformBuffers() {
@@ -429,6 +535,19 @@ export class Renderer {
       size: CUBE_EDGES.byteLength,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
     });
+
+    this.entityBindGroup = this.device.createBindGroup({
+      layout: this.entityPipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: this.globalUniformBuffer } }],
+    });
+
+    this.cubeBuffer = this.device.createBuffer({
+      size: UNIT_CUBE.byteLength,
+      usage: GPUBufferUsage.VERTEX,
+      mappedAtCreation: true,
+    });
+    new Float32Array(this.cubeBuffer.getMappedRange()).set(UNIT_CUBE);
+    this.cubeBuffer.unmap();
   }
 
   private createGpuTimer() {

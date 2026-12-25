@@ -47,14 +47,17 @@ private fun join(nickname: String, worldId: String): ByteArray {
     val n = nickname.toByteArray()
     val w = worldId.toByteArray()
     return ByteBuffer.allocate(1 + 2 + n.size + 2 + w.size)
-        .put(MessageType.JOIN).putShort(n.size.toShort()).put(n).putShort(w.size.toShort()).put(w).array()
+        .put(ClientMessageType.JOIN).putShort(n.size.toShort()).put(n).putShort(w.size.toShort()).put(w).array()
 }
 
 private fun chunkRequest(cx: Int, cz: Int) =
-    ByteBuffer.allocate(9).put(MessageType.CHUNK_REQUEST).putInt(cx).putInt(cz).array()
+    ByteBuffer.allocate(9).put(ClientMessageType.CHUNK_REQUEST).putInt(cx).putInt(cz).array()
+
+private fun move(x: Double, y: Double, z: Double) =
+    ByteBuffer.allocate(33).put(ClientMessageType.MOVE).putDouble(x).putDouble(y).putDouble(z).putFloat(0f).putFloat(0f).array()
 
 private fun setBlock(x: Int, y: Int, z: Int, block: Byte) =
-    ByteBuffer.allocate(14).put(MessageType.SET_BLOCK).putInt(x).putInt(y).putInt(z).put(block).array()
+    ByteBuffer.allocate(14).put(ClientMessageType.SET_BLOCK).putInt(x).putInt(y).putInt(z).put(block).array()
 
 /**
  * 실제 서버를 띄우고 WebSocket으로 접속해 보는 통합 테스트
@@ -85,22 +88,28 @@ class GameWebSocketTest {
         b.send(join("b", "it-world"))
         // Welcome = [playerId i32][seed i32][스폰 f64 × 3]. 상대 위치로 읽어야 한다 — wrap(배열, 1, …)은
         // 읽기 위치만 1에서 시작할 뿐, getInt(index) 같은 절대 위치는 여전히 배열 맨 앞부터 센다.
-        val seedA = a.next(MessageType.WELCOME).run { getInt(); getInt() }
-        val seedB = b.next(MessageType.WELCOME).run { getInt(); getInt() }
+        val seedA = a.next(ServerMessageType.WELCOME).run { getInt(); getInt() }
+        val seedB = b.next(ServerMessageType.WELCOME).run { getInt(); getInt() }
         assertEquals(seedA, seedB, "같은 월드면 시드가 같다")
 
         a.send(chunkRequest(2, 2))
         b.send(chunkRequest(2, 2))
-        a.next(MessageType.CHUNK_DATA)
-        b.next(MessageType.CHUNK_DATA)
+        a.next(ServerMessageType.CHUNK_DATA)
+        b.next(ServerMessageType.CHUNK_DATA)
 
         // (33, 60, 33)은 청크 (2, 2) 안이고, 지형보다 높아 원래 공기다
         a.send(setBlock(33, 60, 33, BlockType.STONE))
         for (client in listOf(a, b)) {
-            val update = client.next(MessageType.BLOCK_UPDATE)
+            val update = client.next(ServerMessageType.BLOCK_UPDATE)
             assertEquals(listOf(33, 60, 33), listOf(update.getInt(), update.getInt(), update.getInt()))
             assertEquals(BlockType.STONE, update.get())
         }
+
+        // a가 움직이면 b가 a의 위치를 받는다
+        a.send(move(40.0, 30.0, 41.0))
+        val state = b.next(ServerMessageType.PLAYER_STATE)
+        state.getInt() // a의 id
+        assertEquals(listOf(40.0, 30.0, 41.0), listOf(state.getDouble(), state.getDouble(), state.getDouble()))
     }
 
     @Test
