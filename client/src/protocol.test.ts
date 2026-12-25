@@ -48,13 +48,14 @@ describe('클라이언트 메시지 인코딩', () => {
 
 describe('서버 메시지 디코딩', () => {
   it('Welcome', () => {
-    // 32.5 = 0x4040400000000000, 21.0 = 0x4035000000000000 (IEEE 754 double). 끝의 u16은 다른 플레이어 수다.
-    const head = '81 00000007 fffffffe 4040400000000000 4035000000000000 4040400000000000';
+    // 32.5 = 0x4040400000000000, 21.0 = 0x4035000000000000 (IEEE 754 double)
+    // 1.5 = 0x3fc00000, -0.5 = 0xbf000000 (IEEE 754 float). 끝의 u16은 다른 플레이어 수다.
+    const head = '81 00000007 fffffffe 4040400000000000 4035000000000000 4040400000000000 3fc00000 bf000000';
     expect(decodeServerMessage(fromHex(`${head} 0000`))).toEqual({
       type: ServerMessageType.Welcome,
       playerId: 7,
       seed: -2,
-      spawn: [32.5, 21, 32.5],
+      pose: { position: [32.5, 21, 32.5], yaw: 1.5, pitch: -0.5 },
       others: [],
     });
     expect(decodeServerMessage(fromHex(`${head} 0001 ${INFO_HEX}`))).toMatchObject({ others: [INFO] });
