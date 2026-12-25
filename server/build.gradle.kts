@@ -34,11 +34,25 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("tools.jackson.module:jackson-module-kotlin")
+    // 월드 저장. SQL을 직접 쓰는 JdbcTemplate만 쓴다 — 테이블이 셋뿐이고 BLOB을 통째로 읽고 쓰는 게 전부라
+    // JPA(엔티티, 영속성 컨텍스트)가 해 줄 일이 없다.
+    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    // 서버가 뜰 때 db/migration의 SQL을 버전 순서대로 한 번씩 적용한다. MySQL 지원은 별도 모듈이다.
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
+    implementation("org.flywaydb:flyway-mysql")
+    runtimeOnly("com.mysql:mysql-connector-j")
+    // bootRun 때 compose.yaml의 MySQL을 띄우고 접속 정보를 자동으로 넣는다. 배포 jar에는 들어가지 않는다.
+    developmentOnly("org.springframework.boot:spring-boot-docker-compose")
     testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
     // runTest와 가상 시간 — 코루틴 코드를 실제 스레드 없이 순서대로 돌려 본다
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test")
+    // 테스트마다 실제 MySQL 컨테이너를 띄운다. H2 같은 대용 DB는 SQL 문법(ON DUPLICATE KEY 등)이 달라
+    // 테스트가 통과해도 MySQL에서 실패할 수 있다.
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-mysql")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

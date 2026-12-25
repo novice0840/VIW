@@ -84,7 +84,14 @@ class GameWebSocketHandler(private val worlds: WorldRegistry) : BinaryWebSocketH
             throw ProtocolException("월드 id는 1–${MAX_WORLD_ID_LENGTH}자여야 한다")
         }
 
-        val world = worlds.get(message.worldId)
+        val world = try {
+            worlds.get(message.worldId)
+        } catch (e: Exception) {
+            // DB에 접속하지 못하는 등 서버 쪽 문제다. 클라이언트 잘못이 아니므로 ProtocolException으로 다루지 않는다.
+            log.error("월드 {}를 열지 못했다", message.worldId, e)
+            connection.link.disconnect("월드를 열지 못했다")
+            return
+        }
         val player = Player(nextPlayerId.getAndIncrement(), nickname, connection.link)
         // 월드에 Join 명령을 넣기 전에 joined를 정한다. 이 세션의 다음 메시지(청크 요청)는 이 줄 뒤에 처리되고,
         // 같은 월드 inbox에 Join 뒤로 들어가므로 월드는 항상 Join을 먼저 본다.
