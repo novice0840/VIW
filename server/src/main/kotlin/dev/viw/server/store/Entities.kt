@@ -23,7 +23,9 @@ import java.io.Serializable
 @Entity
 @Table(name = "worlds")
 class WorldEntity(
+    // 테이블의 열 이름은 id다. 이름 규칙대로면 worldId → world_id가 되어 validate에서 걸리므로 직접 적는다.
     @field:Id
+    @field:Column(name = "id")
     private val worldId: String,
     val seed: Int,
 ) : AssignedIdEntity<String>() {
