@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
  * WorldActor 테스트용 저장소. DB 대신 맵에 둔다
  *
  * 실제 스레드에서 도는 테스트도 있어 ConcurrentHashMap을 쓴다.
- * SQL과 트랜잭션은 JdbcWorldStoreTest가 실제 MySQL로 따로 검증한다.
+ * JPA 매핑과 트랜잭션은 JpaWorldStoreTest가 실제 MySQL로 따로 검증한다.
  */
 class InMemoryWorldStore : WorldStore {
     val seeds = ConcurrentHashMap<String, Int>()

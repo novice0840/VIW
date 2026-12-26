@@ -15,15 +15,16 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 /**
- * 실제 MySQL(Testcontainers)에 대고 SQL과 트랜잭션을 확인하는 테스트
+ * 실제 MySQL(Testcontainers)에 대고 JPA 매핑과 트랜잭션을 확인하는 테스트
  *
- * 스프링 컨텍스트가 뜰 때 Flyway가 V1 마이그레이션을 적용하므로, 스키마 SQL이 MySQL에서 실행되는지도 함께 확인된다.
+ * 스프링 컨텍스트가 뜰 때 Flyway가 V1 마이그레이션을 적용하고, Hibernate가 엔티티와 테이블이 맞는지 검사한다(validate).
+ * 그래서 컨텍스트가 뜨는 것만으로 스키마 SQL과 엔티티 매핑이 MySQL에서 맞는지 확인된다.
  * 컨텍스트(와 DB)를 테스트끼리 공유하므로 테스트마다 다른 월드 id를 쓴다.
  * NONE: 웹 서버를 띄우지 않는다. 저장소만 보면 된다.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @Import(TestcontainersConfiguration::class)
-class JdbcWorldStoreTest(@Autowired private val store: JdbcWorldStore) {
+class JpaWorldStoreTest(@Autowired private val store: JpaWorldStore) {
 
     @Test
     fun `처음 보는 월드는 받은 시드로 만들고, 그다음부터는 저장된 시드를 돌려준다`() {

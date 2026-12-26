@@ -11,7 +11,7 @@ data class PlayerSnapshot(val nickname: String, val pose: Pose)
 /**
  * 월드를 저장하고 불러오는 곳
  *
- * WorldActor는 DB를 모르고 이 인터페이스만 안다. 실제 구현은 store 패키지의 JdbcWorldStore(MySQL)이고,
+ * WorldActor는 DB를 모르고 이 인터페이스만 안다. 실제 구현은 store 패키지의 JpaWorldStore(MySQL)이고,
  * WorldActor 테스트에서는 메모리에 두는 가짜로 바꿔 끼운다 — PlayerLink와 같은 방식이다.
  *
  * 모든 함수가 DB를 기다리는(blocking) 호출이다. 월드 코루틴에서 직접 부르면 DB가 느린 동안

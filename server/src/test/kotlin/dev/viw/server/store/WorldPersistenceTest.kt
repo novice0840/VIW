@@ -44,7 +44,7 @@ private class QueueLink : PlayerLink {
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @Import(TestcontainersConfiguration::class)
-class WorldPersistenceTest(@Autowired private val store: JdbcWorldStore) {
+class WorldPersistenceTest(@Autowired private val store: JpaWorldStore) {
 
     @Test
     fun `서버를 다시 시작해도 바꾼 블록과 플레이어 위치가 남아 있다`(): Unit = runBlocking {

@@ -3,6 +3,9 @@ plugins {
     // Spring은 프록시를 만들려고 클래스를 상속한다. Kotlin 클래스는 기본이 final이라,
     // 이 플러그인이 @Component·@Configuration 등이 붙은 클래스를 자동으로 open으로 바꾼다.
     kotlin("plugin.spring") version "2.4.21"
+    // JPA는 엔티티를 기본 생성자로 만든 뒤 필드를 채운다. Kotlin 클래스에는 기본 생성자가 없어서,
+    // 이 플러그인이 @Entity·@Embeddable·@MappedSuperclass 클래스에 (코드에서는 부를 수 없는) 기본 생성자를 만들어 준다.
+    kotlin("plugin.jpa") version "2.4.21"
     id("org.springframework.boot") version "4.2.0"
     // Spring Boot가 검증한 의존성 버전 묶음(BOM)을 적용한다. 그래서 아래 의존성에는 버전을 쓰지 않는다.
     id("io.spring.dependency-management") version "1.1.7"
@@ -34,9 +37,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("tools.jackson.module:jackson-module-kotlin")
-    // 월드 저장. SQL을 직접 쓰는 JdbcTemplate만 쓴다 — 테이블이 셋뿐이고 BLOB을 통째로 읽고 쓰는 게 전부라
-    // JPA(엔티티, 영속성 컨텍스트)가 해 줄 일이 없다.
-    implementation("org.springframework.boot:spring-boot-starter-jdbc")
+    // 월드 저장. Spring Data JPA + Hibernate. 커넥션 풀(HikariCP)과 트랜잭션도 함께 들어온다.
+    implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     // 서버가 뜰 때 db/migration의 SQL을 버전 순서대로 한 번씩 적용한다. MySQL 지원은 별도 모듈이다.
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.flywaydb:flyway-mysql")
@@ -54,6 +56,13 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers-junit-jupiter")
     testImplementation("org.testcontainers:testcontainers-mysql")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// Hibernate는 엔티티를 상속한 프록시로 지연 로딩을 한다. Kotlin 클래스는 기본이 final이라 상속할 수 없으므로 open으로 바꾼다.
+// (plugin.spring이 @Component 등에 하는 일과 같다. @Embeddable은 프록시를 만들지 않아 넣지 않는다.)
+allOpen {
+    annotation("jakarta.persistence.Entity")
+    annotation("jakarta.persistence.MappedSuperclass")
 }
 
 kotlin {
