@@ -120,6 +120,11 @@
       border: 2px solid #6b6b6b; font: 14px sans-serif;
     }
     .hint { font-size: 12px; color: #888; align-self: flex-start; }
+    /*
+     * hidden 속성은 브라우저 기본 스타일의 display: none일 뿐이라, .panel { display: flex }처럼
+     * display를 정한 규칙이 있으면 덮여서 보이게 된다. hidden이 항상 이기게 한다.
+     */
+    [hidden] { display: none !important; }
     /* 시작 화면 탭 — 고른 탭의 패널만 보인다 (hidden 속성은 JS가 바꾼다) */
     .tabs { display: flex; gap: 4px; }
     .tabs button { flex: 1; }
