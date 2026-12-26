@@ -25,19 +25,23 @@ export class ServerConnection {
       this.onMessage(message);
     });
     // 'error' 이벤트는 이유를 알려 주지 않고, 그 뒤에 항상 'close'가 온다. 그래서 close만 듣는다.
-    socket.addEventListener('close', (e) => this.onClose(e.reason || `코드 ${e.code}`));
+    socket.addEventListener('close', (e) => this.onClose(closeReason(e)));
   }
 
   /**
    * @description 서버에 접속하는 함수. 연결이 열리면 resolve된다
    * @param url ws:// 또는 wss:// 주소
+   * @throws 연결이 열리지 않으면. 메시지는 onClose와 같은 형식의 닫힌 이유다 (서버가 꺼져 있으면 대개 `코드 1006`)
    */
   static open(url: string): Promise<ServerConnection> {
     return new Promise((resolve, reject) => {
       const socket = new WebSocket(url);
       // 기본값 'blob'이면 메시지마다 Blob을 비동기로 다시 읽어야 한다. ArrayBuffer로 받으면 바로 DataView를 씌울 수 있다.
       socket.binaryType = 'arraybuffer';
-      const fail = () => reject(new Error(`${url}에 접속하지 못했다`));
+      const fail = (e: CloseEvent) => {
+        console.warn(`${url}에 접속하지 못했다`);
+        reject(new Error(closeReason(e)));
+      };
       socket.addEventListener('close', fail);
       socket.addEventListener(
         'open',
@@ -54,4 +58,11 @@ export class ServerConnection {
     // 끊긴 뒤에 보내면 브라우저가 조용히 버리면서 콘솔 경고만 남긴다. 끊김은 onClose가 따로 알린다.
     if (this.socket.readyState === WebSocket.OPEN) this.socket.send(bytes);
   }
+}
+
+/**
+ * @description 닫힌 이유. 서버가 이유를 적어 닫았으면 그 문장, 아니면 닫힘 코드다
+ */
+function closeReason(e: CloseEvent): string {
+  return e.reason || `코드 ${e.code}`;
 }

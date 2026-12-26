@@ -12,10 +12,10 @@ import { encodeMove, encodeSetBlock, type Pose } from './protocol';
 import { PoseSender, type RemotePlayers } from './remotePlayers';
 import { playerBoxes } from './playerModel';
 import { NameTags } from './nameTags';
-import type { Vec3 } from './math';
 import type { World } from './world';
 import { WorldSaver } from './worldSaver';
-import { menuUrl, showWorldMenu } from './worldMenu';
+import { menuUrl, showStartMenu } from './worldMenu';
+import { hideConnectionStatus, showConnectionStatus } from './connectionStatus';
 
 // 블록을 바꾸지 않아도 플레이어 위치가 저장되도록 이 간격마다 저장한다.
 const AUTOSAVE_INTERVAL_MS = 30_000;
@@ -42,11 +42,13 @@ interface GameSetup {
   seed: number;
   /** 저장해 둔 플레이어 상태. 있으면 그대로 복원한다 */
   savedPlayer: PlayerState | null;
-  /** 처음 설 발 위치. savedPlayer와 spawn이 모두 없으면 스폰 기둥 맨 위를 찾아 세운다 */
-  spawn: Vec3 | null;
+  /** 처음 설 발 위치와 시선. savedPlayer와 startPose가 모두 없으면 스폰 기둥 맨 위를 찾아 세운다 */
+  startPose: Pose | null;
   /** 로컬 월드의 저장 담당을 만드는 함수. 저장하지 않는 월드면 null */
   createSaver: ((getPlayerState: () => PlayerState) => WorldSaver) | null;
   exitLabel: string;
+  /** 나가면 돌아갈 시작 화면 주소 */
+  exitUrl: string;
   /**
    * 플레이어가 블록을 바꾸려 할 때 부른다.
    * 로컬 월드는 바로 바꾸고, 서버 월드는 서버에 요청만 한다 (반영은 서버 응답이 올 때).
@@ -61,10 +63,9 @@ interface GameSetup {
 /**
  * @description 시작 지점 — 주소에 따라 시작 화면을 보여 주거나 월드를 연다
  *
- * - `?server=<주소>&world=<id>`: 서버 월드에 접속 (`&name=<닉네임>`은 선택)
- * - `?world=<id>`: 그 로컬 월드를 플레이
- * - 둘 다 없음: 시작 화면(월드 목록)
- * - IndexedDB를 쓸 수 없으면: 목록 없이 저장되지 않는 임시 월드를 바로 연다
+ * - `?server=<주소>&world=<id>`: 서버 월드에 접속 (`&name=<닉네임>`은 선택). 시작 화면의 멀티플레이 탭이 이 주소로 보낸다
+ * - `?world=<id>`: 그 로컬 월드를 플레이. IndexedDB를 쓸 수 없으면 저장되지 않는 임시 월드를 연다
+ * - 둘 다 없음: 시작 화면 (`#multiplayer`면 멀티플레이 탭)
  */
 async function main() {
   const canvas = document.getElementById('canvas') as HTMLCanvasElement;
@@ -80,30 +81,31 @@ async function main() {
 
   if (server !== null) {
     if (!worldId) {
-      alert('서버 월드에 접속하려면 주소에 &world=<월드 id>가 필요해요.');
+      showConnectionStatus({ kind: 'failed', reason: '주소에 월드 id(&world=…)가 없어요.' });
       return;
     }
+    showConnectionStatus({ kind: 'connecting', worldId });
     let setup: GameSetup;
     try {
       setup = await remoteSetup(server, worldId, params.get('name')?.trim() || randomNickname());
     } catch (err) {
-      // 접속 화면과 연결 상태 표시는 #31에서 만든다. 지금은 알리기만 한다.
       console.error(err);
-      alert('서버 월드에 접속하지 못했어요. 서버가 켜져 있는지 확인해 주세요.');
+      showConnectionStatus({ kind: 'failed', reason: err instanceof Error ? err.message : String(err) });
       return;
     }
+    hideConnectionStatus();
     await startGame(canvas, setup);
     return;
   }
 
   const store = await openStore();
 
-  if (store && worldId === null) {
-    await showWorldMenu(store);
+  if (worldId === null) {
+    await showStartMenu(store);
     return;
   }
 
-  const opened = store ? await openLocalWorld(store, worldId!) : await openTemporaryWorld();
+  const opened = store ? await openLocalWorld(store, worldId) : await openTemporaryWorld();
   if (!opened) {
     // 삭제됐거나 이전 버전이라 열 수 없는 월드. 시작 화면으로 돌아간다.
     console.warn(`월드 ${worldId}를 열 수 없어 시작 화면으로 돌아간다`);
@@ -120,9 +122,10 @@ function localSetup({ world, record, store }: OpenedWorld): GameSetup {
     title: record.name,
     seed: record.seed,
     savedPlayer: record.player,
-    spawn: null,
+    startPose: null,
     createSaver: store ? (getPlayerState) => new WorldSaver(store, world, record, getPlayerState) : null,
     exitLabel: store ? '저장 후 나가기' : '나가기 (저장되지 않음)',
+    exitUrl: menuUrl(),
     requestSetBlock: (x, y, z, type) => world.setBlock(x, y, z, type),
     others: null,
     sendPose: null,
@@ -132,18 +135,22 @@ function localSetup({ world, record, store }: OpenedWorld): GameSetup {
 /**
  * @description 서버 월드에 접속해 게임 설정을 만드는 함수
  *
- * 저장은 서버의 일이라 createSaver가 없다. 지금은 서버도 메모리에만 두므로, 서버를 다시 시작하면 사라진다 (#31).
+ * 저장은 서버의 일이라 createSaver가 없다. 서버가 바뀐 블록과 플레이어 위치를 DB에 저장하고,
+ * 같은 닉네임으로 다시 들어오면 Welcome에 마지막 자리를 담아 보낸다.
  */
 async function remoteSetup(server: string, worldId: string, nickname: string): Promise<GameSetup> {
-  const { world, welcome, connection, players } = await openRemoteWorld(serverUrl(server), worldId, nickname);
+  const remote = await openRemoteWorld(serverUrl(server), worldId, nickname);
+  const { world, welcome, connection, players } = remote;
+  remote.onDisconnect = (reason) => showConnectionStatus({ kind: 'disconnected', reason });
   return {
     world,
     title: `서버 월드 ${worldId}`,
     seed: welcome.seed,
     savedPlayer: null,
-    spawn: welcome.spawn,
+    startPose: welcome.pose,
     createSaver: null,
     exitLabel: '나가기',
+    exitUrl: menuUrl('multiplayer'),
     requestSetBlock: (x, y, z, type) => connection.send(encodeSetBlock(x, y, z, type)),
     others: players,
     sendPose: (pose) => connection.send(encodeMove(pose)),
@@ -169,11 +176,16 @@ async function startGame(canvas: HTMLCanvasElement, setup: GameSetup) {
   }
 
   player.world = world;
-  if (setup.savedPlayer) player.applyState(setup.savedPlayer);
-  else if (setup.spawn) player.placeFeetAt(setup.spawn);
+  if (setup.savedPlayer) {
+    player.applyState(setup.savedPlayer);
+  } else if (setup.startPose) {
+    player.placeFeetAt(setup.startPose.position);
+    player.yaw = setup.startPose.yaw;
+    player.pitch = setup.startPose.pitch;
+  }
   // 청크는 비동기로 도착한다. 발밑 지형이 없으면 시작하자마자 떨어지므로 주변 청크를 기다린다.
   await world.loadAround(player.position[0], player.position[2], 1);
-  if (!setup.savedPlayer && !setup.spawn) {
+  if (!setup.savedPlayer && !setup.startPose) {
     // 처음 여는 로컬 월드라 저장된 위치가 없다. 스폰 기둥의 가장 높은 블록 위에 세운다.
     const spawnX = Math.floor(player.position[0]);
     const spawnZ = Math.floor(player.position[2]);
@@ -196,7 +208,7 @@ async function startGame(canvas: HTMLCanvasElement, setup: GameSetup) {
   }
 
   player.attachEvents(canvas);
-  setupPauseMenu(canvas, setup.title, setup.exitLabel, saver);
+  setupPauseMenu(canvas, setup.title, setup.exitLabel, setup.exitUrl, saver);
 
   const hotbar = new Hotbar(
     document.getElementById('hotbar')!,
@@ -311,7 +323,13 @@ async function startGame(canvas: HTMLCanvasElement, setup: GameSetup) {
  * 게임을 처음 열었을 때도 잠금 전이라 이 메뉴가 보인다 — "게임으로 돌아가기"가 시작 버튼 역할을 한다.
  * 화면은 메뉴 뒤에서 계속 그려진다 (마크처럼 시간을 멈추지는 않는다).
  */
-function setupPauseMenu(canvas: HTMLCanvasElement, title: string, exitLabel: string, saver: WorldSaver | null) {
+function setupPauseMenu(
+  canvas: HTMLCanvasElement,
+  title: string,
+  exitLabel: string,
+  exitUrl: string,
+  saver: WorldSaver | null,
+) {
   const menu = document.getElementById('pause-menu')!;
   const resume = document.getElementById('resume') as HTMLButtonElement;
   const exit = document.getElementById('exit-world') as HTMLButtonElement;
@@ -341,7 +359,7 @@ function setupPauseMenu(canvas: HTMLCanvasElement, title: string, exitLabel: str
       exit.textContent = '저장 후 나가기';
       return;
     }
-    location.assign(menuUrl());
+    location.assign(exitUrl);
   });
 }
 

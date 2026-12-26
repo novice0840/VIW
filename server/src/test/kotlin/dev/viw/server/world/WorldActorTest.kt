@@ -10,6 +10,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -20,6 +21,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -31,7 +33,12 @@ private class FakeLink : PlayerLink {
         messages += message
     }
 
-    override fun disconnect(reason: String) {}
+    @Volatile
+    var disconnectedFor: String? = null
+
+    override fun disconnect(reason: String) {
+        disconnectedFor = reason
+    }
 
     fun ofType(type: Byte): List<ByteArray> = synchronized(messages) { messages.filter { it[0] == type } }
 
@@ -42,10 +49,19 @@ private class FakeLink : PlayerLink {
     }
 }
 
-/** Welcome 메시지의 다른 플레이어 수 (스폰 위치 다음의 u16) */
-private fun ByteArray.otherCount(): Int = ByteBuffer.wrap(this).getShort(1 + 4 + 4 + 8 * 3).toInt()
+// Welcome = [타입][playerId i32][seed i32][포즈 32바이트][다른 플레이어 수 u16][플레이어 정보 …]
+private const val WELCOME_POSE_AT = 1 + 4 + 4
+private const val WELCOME_OTHERS_AT = WELCOME_POSE_AT + 8 * 3 + 4 * 2
 
-private fun player(id: Int) = Player(id, "p$id", FakeLink())
+/** Welcome 메시지의 다른 플레이어 수 */
+private fun ByteArray.otherCount(): Int = ByteBuffer.wrap(this).getShort(WELCOME_OTHERS_AT).toInt()
+
+/** Welcome 메시지에 담긴 내 시작 포즈 */
+private fun ByteArray.welcomePose(): Pose = ByteBuffer.wrap(this).position(WELCOME_POSE_AT).let {
+    Pose(it.double, it.double, it.double, it.float, it.float)
+}
+
+private fun player(id: Int, nickname: String = "p$id") = Player(id, nickname, FakeLink())
 
 private val Player.fake get() = link as FakeLink
 
@@ -60,10 +76,10 @@ private val Player.fake get() = link as FakeLink
 @OptIn(ExperimentalCoroutinesApi::class)
 class WorldActorTest {
 
-    private fun TestScope.world(seed: Int = 42) =
+    private fun TestScope.world(seed: Int = 42, store: WorldStore = InMemoryWorldStore()) =
         // backgroundScope: 테스트가 끝나면 알아서 취소되는 범위. 끝나지 않는 월드 루프를 여기에 띄운다.
-        // generator를 비워 두면 청크 생성도 테스트 스케줄러에서 돈다.
-        WorldActor("test", seed, backgroundScope, generator = EmptyCoroutineContext)
+        // generator와 io를 비워 두면 청크 생성과 저장소 호출도 테스트 스케줄러에서 돈다.
+        WorldActor("test", seed, backgroundScope, store, generator = EmptyCoroutineContext, io = EmptyCoroutineContext)
 
     @Test
     fun `들어오면 시드와 땅 위의 스폰 위치를 알려 준다`() = runTest {
@@ -260,7 +276,7 @@ class WorldActorTest {
         runCurrent()
 
         val welcome = ByteBuffer.wrap(b.fake.ofType(ServerMessageType.WELCOME).single())
-        welcome.position(1 + 4 + 4 + 8 * 3 + 2) // 접속자 목록의 첫 항목
+        welcome.position(WELCOME_OTHERS_AT + 2) // 접속자 목록의 첫 항목
         assertEquals(1, welcome.int)
         welcome.position(welcome.position() + 2 + "p1".length) // 닉네임 건너뛰기
         assertEquals(listOf(100.0, 30.0, -50.0), listOf(welcome.double, welcome.double, welcome.double))
@@ -279,6 +295,157 @@ class WorldActorTest {
         assertEquals(listOf(1), b.fake.ofType(ServerMessageType.PLAYER_LEAVE).map { ByteBuffer.wrap(it, 1, 4).int })
     }
 
+    // ---- 저장과 불러오기 ----
+
+    @Test
+    fun `flush하면 바뀐 청크와 플레이어 위치를 저장한다`() = runTest {
+        val store = InMemoryWorldStore()
+        val world = world(store = store)
+        val p = player(1)
+        world.join(p)
+        world.requestChunk(p, 0, 0)
+        runCurrent() // 청크를 받아 가야 그 청크의 블록을 바꿀 수 있다
+        world.setBlock(p, 3, 60, 4, BlockType.WOOD)
+        world.move(p, Pose(5.0, 41.0, 6.0, 1f, -0.5f))
+        world.flush()
+
+        assertEquals(BlockType.WOOD, store.chunk("test", 0, 0)?.getBlock(3, 60, 4))
+        assertEquals(Pose(5.0, 41.0, 6.0, 1f, -0.5f), store.players["test" to "p1"])
+        // 바뀌지 않은 청크는 저장하지 않는다 — 시드로 다시 생성하면 같다
+        assertEquals(setOf(Triple("test", 0, 0)), store.chunks.keys)
+    }
+
+    @Test
+    fun `바뀐 것이 없으면 저장소를 부르지 않는다`() = runTest {
+        val store = InMemoryWorldStore()
+        val world = world(store = store)
+        val p = player(1)
+        world.join(p)
+        world.requestChunk(p, 0, 0)
+        world.flush()
+
+        assertEquals(0, store.saveCount)
+    }
+
+    @Test
+    fun `저장 주기가 지나면 알아서 저장한다`() = runTest {
+        val store = InMemoryWorldStore()
+        val world = world(store = store)
+        val p = player(1)
+        world.join(p)
+        world.requestChunk(p, 0, 0)
+        runCurrent()
+        world.setBlock(p, 3, 60, 4, BlockType.WOOD)
+        runCurrent()
+        assertEquals(0, store.saveCount)
+
+        // 가상 시간이라 실제로 10초를 기다리지 않는다
+        advanceTimeBy(DEFAULT_SAVE_INTERVAL)
+        runCurrent()
+
+        assertEquals(1, store.saveCount)
+        assertEquals(BlockType.WOOD, store.chunk("test", 0, 0)?.getBlock(3, 60, 4))
+    }
+
+    @Test
+    fun `저장된 청크는 생성하지 않고 불러온다`() = runTest {
+        val store = InMemoryWorldStore()
+        val saved = Chunk.generate(2, -1, Noise(42)).also { it.setBlock(0, 63, 0, BlockType.SAND) }
+        store.chunks[Triple("test", 2, -1)] = encodeChunk(saved.blocks)
+        val world = world(seed = 42, store = store)
+        val p = player(1)
+        world.join(p)
+        world.requestChunk(p, 2, -1)
+        runCurrent()
+
+        assertEquals(BlockType.SAND, world.blockAt(32, 63, -16))
+    }
+
+    @Test
+    fun `같은 닉네임으로 다시 들어오면 저장된 자리에서 시작한다`() = runTest {
+        val store = InMemoryWorldStore()
+        store.players["test" to "steve"] = Pose(100.5, 30.0, -7.25, 2f, 0.5f)
+        val world = world(store = store)
+        val p = player(1, "steve")
+        world.join(p)
+        runCurrent()
+
+        assertEquals(Pose(100.5, 30.0, -7.25, 2f, 0.5f), p.fake.ofType(ServerMessageType.WELCOME).single().welcomePose())
+    }
+
+    @Test
+    fun `나갔다가 저장되기 전에 다시 들어와도 마지막 자리에서 시작한다`() = runTest {
+        val store = InMemoryWorldStore()
+        store.players["test" to "steve"] = Pose(0.0, 0.0, 0.0, 0f, 0f) // DB에 남은 옛 위치
+        val world = world(store = store)
+        val first = player(1, "steve")
+        world.join(first)
+        runCurrent()
+        world.move(first, Pose(9.0, 40.0, 9.0, 0f, 0f))
+        world.leave(first)
+        runCurrent()
+
+        val again = player(2, "steve")
+        world.join(again)
+        runCurrent()
+
+        assertEquals(0, store.saveCount)
+        assertEquals(Pose(9.0, 40.0, 9.0, 0f, 0f), again.fake.ofType(ServerMessageType.WELCOME).single().welcomePose())
+    }
+
+    @Test
+    fun `이미 접속 중인 닉네임은 돌려보낸다`() = runTest {
+        val world = world()
+        val (a, b) = listOf(player(1, "steve"), player(2, "steve"))
+        world.join(a)
+        world.join(b) // a가 아직 들어오는 중일 때 온다
+        runCurrent()
+
+        assertEquals(1, a.fake.ofType(ServerMessageType.WELCOME).size)
+        assertEquals(emptyList(), b.fake.ofType(ServerMessageType.WELCOME))
+        assertEquals("이미 접속 중인 닉네임이다", b.fake.disconnectedFor)
+    }
+
+    @Test
+    fun `저장에 실패하면 다음 저장 때 최신 상태로 다시 저장한다`() = runTest {
+        val store = InMemoryWorldStore()
+        val world = world(store = store)
+        val p = player(1)
+        world.join(p)
+        world.requestChunk(p, 0, 0)
+        runCurrent()
+        world.setBlock(p, 3, 60, 4, BlockType.WOOD)
+        runCurrent()
+
+        store.failNextSave = true
+        assertFailsWith<IllegalStateException> { world.flush() }
+        assertTrue(store.chunks.isEmpty())
+
+        world.setBlock(p, 4, 60, 4, BlockType.STONE) // 실패한 뒤의 변경도 같은 청크다
+        world.flush()
+
+        val chunk = store.chunk("test", 0, 0)!!
+        assertEquals(BlockType.WOOD, chunk.getBlock(3, 60, 4))
+        assertEquals(BlockType.STONE, chunk.getBlock(4, 60, 4))
+    }
+
+    @Test
+    fun `들어오는 중에 나가면 아무에게도 알리지 않는다`() = runTest {
+        val world = world()
+        val a = player(1)
+        world.join(a)
+        runCurrent()
+
+        val b = player(2)
+        world.join(b)
+        world.leave(b) // 저장된 위치를 읽기 전에 나간다
+        runCurrent()
+
+        assertEquals(emptyList(), b.fake.ofType(ServerMessageType.WELCOME))
+        assertEquals(emptyList(), a.fake.ofType(ServerMessageType.PLAYER_JOIN))
+        assertEquals(emptyList(), a.fake.ofType(ServerMessageType.PLAYER_LEAVE))
+    }
+
     /**
      * 액터가 잠금 없이 순서를 보장하는지 실제 스레드로 확인한다
      *
@@ -289,7 +456,7 @@ class WorldActorTest {
     fun `동시에 같은 블록을 바꿔도 모두가 같은 순서로 알림을 받는다`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val world = WorldActor("race", 1, scope)
+            val world = WorldActor("race", 1, scope, InMemoryWorldStore())
             val (a, b) = listOf(player(1), player(2))
             listOf(a, b).forEach(world::join)
             world.requestChunk(a, 0, 0)

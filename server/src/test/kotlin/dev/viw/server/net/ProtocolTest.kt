@@ -49,14 +49,16 @@ class ProtocolTest {
         fun clean(text: String) = text.replace(" ", "")
 
         // 32.5 = 0x4040400000000000, 21.0 = 0x4035000000000000 (IEEE 754 double)
-        // 끝의 0000은 다른 플레이어 수(u16)다.
+        // 1.5 = 0x3fc00000, -0.5 = 0xbf000000 (IEEE 754 float). 끝의 0000은 다른 플레이어 수(u16)다.
+        val start = Pose(32.5, 21.0, 32.5, 1.5f, -0.5f)
+        val startHex = "4040400000000000 4035000000000000 4040400000000000 3fc00000 bf000000"
         assertEquals(
-            clean("81 00000007 fffffffe 4040400000000000 4035000000000000 4040400000000000 0000"),
-            hexOf(ServerMessage.welcome(7, -2, 32.5, 21.0, 32.5, emptyList())),
+            clean("81 00000007 fffffffe $startHex 0000"),
+            hexOf(ServerMessage.welcome(7, -2, start, emptyList())),
         )
         assertEquals(
-            clean("81 00000007 fffffffe 4040400000000000 4035000000000000 4040400000000000 0001 $INFO_HEX"),
-            hexOf(ServerMessage.welcome(7, -2, 32.5, 21.0, 32.5, listOf(INFO))),
+            clean("81 00000007 fffffffe $startHex 0001 $INFO_HEX"),
+            hexOf(ServerMessage.welcome(7, -2, start, listOf(INFO))),
         )
         assertEquals(clean("84 $INFO_HEX"), hexOf(ServerMessage.playerJoin(INFO)))
         assertEquals("8500000003", hexOf(ServerMessage.playerLeave(3)))
