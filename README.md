@@ -20,31 +20,31 @@ npm run dev     # Vite 개발 서버
 npm run build   # tsc 타입 체크 후 프로덕션 빌드
 ```
 
-### 멀티플레이 서버 (개발 중)
+### 멀티플레이 서버
 
-`server/`에 Spring Boot + Kotlin 서버가 있다. JDK 21이 필요하고, Gradle은 wrapper가 내려받는다.
+`server/`에 Spring Boot + Kotlin 서버가 있다. JDK 21과 **Docker Desktop**이 필요하고, Gradle은 wrapper가 내려받는다.
+서버 월드는 MySQL에 저장된다. Docker는 개발용 MySQL(`server/compose.yaml`)과 테스트용 MySQL(Testcontainers)을 띄우는 데 쓴다.
 
 ```bash
 cd server
-./gradlew bootRun   # 서버 실행 (localhost:8080)
-./gradlew test      # 서버 테스트
+./gradlew bootRun   # MySQL 컨테이너를 띄운 뒤 서버 실행 (localhost:8080). 서버를 끄면 컨테이너도 멈춘다
+./gradlew test      # 서버 테스트. 저장소·통합 테스트는 테스트마다 MySQL 컨테이너를 띄운다
 ```
 
 `http://localhost:8080/actuator/health`가 `{"status":"UP"}`을 돌려주면 서버가 떠 있는 것이다.
 Vite 개발 서버는 `/ws` 요청을 이 서버로 넘긴다. 8080을 쓸 수 없으면 서버는
 `SERVER_PORT=18080`, Vite는 `VIW_SERVER=http://localhost:18080`으로 포트를 바꿔 실행한다.
 
-서버와 Vite를 모두 띄운 뒤 아래 주소로 서버 월드에 접속한다. 탭을 여러 개 열면 같은 월드에서 함께 플레이할 수 있다.
+서버와 Vite를 모두 띄운 뒤 시작 화면의 **멀티플레이** 탭에서 접속한다. 탭을 여러 개 열면 같은 월드에서 함께 플레이할 수 있다.
 
-```
-http://localhost:5173/?server=&world=test&name=steve
-```
+- 서버 주소: 비워 두면 페이지와 같은 호스트(개발 중에는 Vite 프록시)로, `호스트:포트`나 `ws://…`를 주면 그 서버로 접속한다
+- 닉네임: 같은 닉네임으로 다시 접속하면 마지막에 있던 자리에서 이어서 한다. 이미 접속 중인 닉네임으로는 들어갈 수 없다
+- 월드 id: 처음 쓰는 id면 새 월드가 생긴다
 
-- `server`: 비워 두면 페이지와 같은 호스트(개발 중에는 Vite 프록시)로, `호스트:포트`나 `ws://…`를 주면 그 서버로 접속한다
-- `world`: 서버 월드 id. 처음 쓰는 id면 새 월드가 생긴다
-- `name`: 닉네임 (생략하면 무작위)
+접속 화면은 `http://localhost:5173/?server=&world=test&name=steve` 같은 주소로 이동한다. 이 주소를 직접 열어도 된다.
 
-서버 월드는 아직 메모리에만 있어서 서버를 다시 시작하면 사라진다.
+바뀐 블록과 플레이어 위치는 10초마다, 그리고 서버를 정상 종료할 때 저장된다. 서버 프로세스가 강제로 죽으면 마지막 저장 뒤의 변경은 사라진다.
+개발용 DB를 비우려면 `docker compose -f server/compose.yaml down -v`로 볼륨까지 지운다.
 
 ## 조작
 

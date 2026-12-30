@@ -99,20 +99,20 @@ fun decodeClientMessage(payload: ByteBuffer): ClientMessage {
 /** 서버가 보내는 메시지를 바이트로 만드는 함수들 */
 object ServerMessage {
     /**
-     * @param spawn 이 플레이어가 설 발 위치
+     * [playerId i32][seed i32][포즈][다른 플레이어 수 u16][플레이어 정보 …]
+     *
+     * @param pose 이 플레이어가 시작할 발 위치와 시선. 저장된 자리가 있으면 그곳, 처음이면 스폰 기둥 위다.
      * @param others 이미 이 월드에 있는 다른 플레이어들. 뒤에 들어오는 플레이어는 PlayerJoin으로 알린다.
      */
-    fun welcome(playerId: Int, seed: Int, spawnX: Double, spawnY: Double, spawnZ: Double, others: List<PlayerInfo>): ByteArray {
+    fun welcome(playerId: Int, seed: Int, pose: Pose, others: List<PlayerInfo>): ByteArray {
         // 닉네임 길이가 저마다 달라 크기를 미리 알 수 없다. 문자열을 먼저 인코딩해 둔 뒤 크기를 센다.
         val infos = others.map { it to it.nickname.toByteArray(StandardCharsets.UTF_8) }
-        val size = 1 + 4 + 4 + 8 * 3 + 2 + infos.sumOf { (_, name) -> playerInfoSize(name) }
+        val size = 1 + 4 + 4 + POSE_SIZE + 2 + infos.sumOf { (_, name) -> playerInfoSize(name) }
         val buf = ByteBuffer.allocate(size)
             .put(ServerMessageType.WELCOME)
             .putInt(playerId)
             .putInt(seed)
-            .putDouble(spawnX)
-            .putDouble(spawnY)
-            .putDouble(spawnZ)
+            .putPose(pose)
             .putShort(others.size.toShort())
         for ((info, name) in infos) buf.putPlayerInfo(info, name)
         return buf.array()

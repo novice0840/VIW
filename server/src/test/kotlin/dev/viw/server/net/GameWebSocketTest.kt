@@ -1,9 +1,11 @@
 package dev.viw.server.net
 
+import dev.viw.server.TestcontainersConfiguration
 import dev.viw.server.world.BlockType
 import jakarta.websocket.ContainerProvider
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.context.annotation.Import
 import org.springframework.web.socket.BinaryMessage
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.WebSocketSession
@@ -66,6 +68,7 @@ private fun setBlock(x: Int, y: Int, z: Int, block: Byte) =
  * RANDOM_PORT: 실제 Tomcat을 빈 포트에 띄운다. 기본값(MOCK)은 서블릿을 흉내만 내서 WebSocket 업그레이드가 안 된다.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(TestcontainersConfiguration::class)
 class GameWebSocketTest {
 
     @LocalServerPort
@@ -117,5 +120,18 @@ class GameWebSocketTest {
         val c = connect()
         c.send(chunkRequest(0, 0))
         assertEquals(CloseStatus.BAD_DATA.code, c.closed.get(5, TimeUnit.SECONDS).code)
+    }
+
+    @Test
+    fun `이미 접속 중인 닉네임으로 들어오면 이유와 함께 연결을 끊는다`() {
+        val a = connect()
+        a.send(join("same", "dup-world"))
+        a.next(ServerMessageType.WELCOME)
+
+        val b = connect()
+        b.send(join("same", "dup-world"))
+        val status = b.closed.get(5, TimeUnit.SECONDS)
+        assertEquals(CloseStatus.POLICY_VIOLATION.code, status.code)
+        assertEquals("이미 접속 중인 닉네임이다", status.reason)
     }
 }

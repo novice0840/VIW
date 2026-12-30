@@ -19,6 +19,8 @@ export interface RemoteWorld {
   connection: ServerConnection;
   /** 같은 월드의 다른 플레이어들. 나는 들어 있지 않다. */
   players: RemotePlayers;
+  /** 월드에 들어간 뒤 연결이 끊기면 한 번 불린다. 화면에 알리는 쪽(main)이 정한다. */
+  onDisconnect: (reason: string) => void;
 }
 
 /**
@@ -42,7 +44,7 @@ export function randomNickname(): string {
 
 /**
  * @description 서버 월드에 접속하는 함수. 서버가 Welcome을 보내면 resolve된다
- * @throws 접속하지 못했거나 Welcome 전에 연결이 끊기면
+ * @throws 접속하지 못했거나 Welcome 전에 연결이 끊기면. 메시지는 연결이 닫힌 이유다 (서버가 적은 문장이나 `코드 N`)
  *
  * 서버 월드에서는 서버가 기준이다.
  * - 청크: RemoteChunkSource가 서버에 요청하고 ChunkData로 받는다.
@@ -56,6 +58,8 @@ export async function openRemoteWorld(url: string, worldId: string, nickname: st
   const source = new RemoteChunkSource((cx, cz) => connection.send(encodeChunkRequest(cx, cz)));
   const world = new World(source);
   const players = new RemotePlayers();
+  // Welcome을 받은 뒤에 채운다. 끊겼을 때 이게 있으면 플레이 중에 끊긴 것이고, 없으면 들어가지 못한 것이다.
+  let joined: RemoteWorld | null = null;
 
   const welcome = await new Promise<Welcome>((resolve, reject) => {
     connection.onMessage = (message: ServerMessage) => {
@@ -88,11 +92,12 @@ export async function openRemoteWorld(url: string, worldId: string, nickname: st
       source.failAll(new Error(`서버와 연결이 끊겼다: ${reason}`));
       // 더는 위치가 오지 않는다. 마지막 자리에 멈춘 채 남아 있지 않게 지운다.
       players.clear();
-      // Welcome을 받은 뒤라면 이미 resolve되어 아무 일도 일어나지 않는다.
-      reject(new Error(`월드에 들어가지 못했다: ${reason}`));
+      if (joined) joined.onDisconnect(reason);
+      else reject(new Error(reason));
     };
     connection.send(encodeJoin(nickname.slice(0, MAX_NICKNAME_LENGTH), worldId));
   });
 
-  return { world, welcome, connection, players };
+  joined = { world, welcome, connection, players, onDisconnect: () => {} };
+  return joined;
 }

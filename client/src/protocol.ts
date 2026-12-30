@@ -55,8 +55,8 @@ export interface Welcome {
   type: ServerMessageType.Welcome;
   playerId: number;
   seed: number;
-  /** 서버가 정한 스폰 위치 (발 위치) */
-  spawn: Vec3;
+  /** 내가 시작할 발 위치와 시선. 이 닉네임으로 저장된 자리가 있으면 그곳, 처음이면 스폰 기둥 위다 */
+  pose: Pose;
   /** 이미 이 월드에 있던 다른 플레이어들 */
   others: PlayerInfo[];
 }
@@ -154,9 +154,9 @@ export function decodeServerMessage(buffer: ArrayBuffer): ServerMessage {
     case ServerMessageType.Welcome: {
       const playerId = r.i32();
       const seed = r.i32();
-      const spawn: Vec3 = [r.f64(), r.f64(), r.f64()];
+      const pose = r.pose();
       const others = Array.from({ length: r.u16() }, () => r.playerInfo());
-      message = { type, playerId, seed, spawn, others };
+      message = { type, playerId, seed, pose, others };
       break;
     }
     case ServerMessageType.ChunkData:

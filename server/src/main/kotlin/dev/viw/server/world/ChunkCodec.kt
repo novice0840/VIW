@@ -4,7 +4,7 @@ package dev.viw.server.world
  * 청크 바이트 포맷의 버전. client/src/chunkCodec.ts의 CHUNK_FORMAT_VERSION과 같아야 한다
  *
  * 서버가 보낸 청크 바이트를 클라이언트가 decodeChunk로 그대로 읽는다.
- * 저장(#31)도 같은 포맷을 쓴다.
+ * 저장(chunks 테이블의 bytes)도 같은 포맷을 쓴다.
  */
 const val CHUNK_FORMAT_VERSION: Byte = 1
 
@@ -22,4 +22,16 @@ fun encodeChunk(blocks: ByteArray): ByteArray {
     bytes[0] = CHUNK_FORMAT_VERSION
     blocks.copyInto(bytes, destinationOffset = HEADER_SIZE)
     return bytes
+}
+
+/**
+ * encodeChunk로 저장한 바이트를 청크로 되돌리는 함수
+ *
+ * @throws IllegalStateException 포맷 버전이나 길이가 맞지 않으면. 모르는 형식을 억지로 읽으면 블록이
+ *         엉뚱한 자리에 놓인 채 다시 저장되어 원래 데이터까지 망가진다. 읽지 않고 멈추는 편이 낫다.
+ */
+fun decodeChunk(cx: Int, cz: Int, bytes: ByteArray): Chunk {
+    check(bytes.size == HEADER_SIZE + CHUNK_VOLUME) { "청크 ($cx, $cz)의 크기가 ${bytes.size}바이트다" }
+    check(bytes[0] == CHUNK_FORMAT_VERSION) { "청크 ($cx, $cz)의 포맷 버전 ${bytes[0]}을 읽을 수 없다" }
+    return Chunk(cx, cz, bytes.copyOfRange(HEADER_SIZE, bytes.size))
 }
