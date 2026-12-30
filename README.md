@@ -37,7 +37,7 @@ Vite 개발 서버는 `/ws` 요청을 이 서버로 넘긴다. 8080을 쓸 수 �
 
 서버와 Vite를 모두 띄운 뒤 시작 화면의 **멀티플레이** 탭에서 접속한다. 탭을 여러 개 열면 같은 월드에서 함께 플레이할 수 있다.
 
-- 서버 주소: 비워 두면 페이지와 같은 호스트(개발 중에는 Vite 프록시)로, `호스트:포트`나 `ws://…`를 주면 그 서버로 접속한다
+- 서버 주소: 비워 두면 기본 서버(`VITE_GAME_SERVER`, 없으면 페이지와 같은 호스트 — 개발 중에는 Vite 프록시)로, `호스트:포트`나 `ws://…`를 주면 그 서버로 접속한다
 - 닉네임: 같은 닉네임으로 다시 접속하면 마지막에 있던 자리에서 이어서 한다. 이미 접속 중인 닉네임으로는 들어갈 수 없다
 - 월드 id: 처음 쓰는 id면 새 월드가 생긴다
 
@@ -45,6 +45,38 @@ Vite 개발 서버는 `/ws` 요청을 이 서버로 넘긴다. 8080을 쓸 수 �
 
 바뀐 블록과 플레이어 위치는 10초마다, 그리고 서버를 정상 종료할 때 저장된다. 서버 프로세스가 강제로 죽으면 마지막 저장 뒤의 변경은 사라진다.
 개발용 DB를 비우려면 `docker compose -f server/compose.yaml down -v`로 볼륨까지 지운다.
+
+## 배포
+
+클라이언트는 Vercel, 서버와 MySQL은 Railway에 올린다. 두 곳 모두 이 저장소를 연결하고 Root Directory만 다르게 준다.
+
+### 서버 (Railway)
+
+1. 프로젝트에 MySQL을 추가한다 (서비스 이름 `MySQL`)
+2. 저장소를 서비스로 추가하고 Root Directory를 `server`로 한다. `server/Dockerfile`로 빌드된다
+3. 두 서비스의 리전을 싱가포르로 맞추고, 헬스 체크 경로를 `/actuator/health`로 한다
+4. 서버 서비스에 환경 변수를 넣는다
+
+```
+PORT=8080
+SPRING_DATASOURCE_URL=jdbc:mysql://${{MySQL.MYSQLHOST}}:${{MySQL.MYSQLPORT}}/${{MySQL.MYSQLDATABASE}}
+SPRING_DATASOURCE_USERNAME=${{MySQL.MYSQLUSER}}
+SPRING_DATASOURCE_PASSWORD=${{MySQL.MYSQLPASSWORD}}
+RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30
+```
+
+- `RAILWAY_DEPLOYMENT_DRAINING_SECONDS`는 꼭 넣는다. 기본값이 0초라서, 없으면 종료할 때 월드를 저장하기 전에 프로세스가 강제로 죽는다
+- **레플리카는 1개만** 쓴다. 월드 상태가 서버 메모리에 있어, 여러 개면 같은 월드가 갈라진다
+- 새 배포는 이전 서버가 끝나기 전에 뜬다. 그사이 새 서버가 저장 전 상태를 읽을 수 있으니 접속자가 없을 때 배포한다
+- 힙은 최대 384MB다. 바꾸려면 `JAVA_TOOL_OPTIONS`를 덮어쓴다
+- MySQL 볼륨의 백업 일정을 켠다
+
+### 클라이언트 (Vercel)
+
+1. 저장소를 가져오고 Root Directory를 `client`로 한다 (Vite 설정은 자동으로 잡힌다)
+2. 환경 변수 `VITE_GAME_SERVER`에 서버 도메인을 스킴 없이 넣는다 (예: `api.example.com`)
+
+`VITE_GAME_SERVER`는 빌드할 때 코드에 박힌다. 값을 바꾸면 다시 배포해야 한다. 브라우저에 공개되는 값이므로 비밀을 넣지 않는다.
 
 ## 조작
 
