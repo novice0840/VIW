@@ -9,7 +9,7 @@ const STORAGE_KEY = 'viw.serverJoin';
  * @description 서버 월드에 접속할 때 입력하는 값
  */
 export interface ServerJoinInfo {
-  /** 서버 주소. 비어 있으면 이 페이지와 같은 호스트 (serverUrl 참고) */
+  /** 서버 주소. 비어 있으면 기본 서버 (serverUrl 참고) */
   server: string;
   nickname: string;
   worldId: string;
@@ -34,7 +34,7 @@ export function loadServerJoinInfo(storage: Storage | null): ServerJoinInfo {
   const record = saved as Record<string, unknown>;
   const text = (value: unknown) => (typeof value === 'string' ? value : null);
   return {
-    // 서버 주소는 빈 값도 의미가 있다(같은 호스트). 그래서 ??로 null일 때만 기본값을 쓴다.
+    // 서버 주소는 빈 값도 의미가 있다(기본 서버). 그래서 ??로 null일 때만 기본값을 쓴다.
     server: text(record.server) ?? defaults.server,
     // 닉네임과 월드 id는 빈 값이면 쓸 수 없어 ||로 빈 문자열도 기본값으로 바꾼다.
     nickname: text(record.nickname) || defaults.nickname,
