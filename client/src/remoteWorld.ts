@@ -26,16 +26,18 @@ export interface RemoteWorld {
 /**
  * @description 주소의 server 값을 WebSocket 주소로 바꾸는 함수
  *
- * - 비어 있으면(`?server=`) 이 페이지와 같은 호스트. 개발 중에는 Vite가 /ws를 게임 서버로 넘겨 준다.
+ * - 비어 있으면(`?server=`) 빌드할 때 정한 기본 서버(VITE_GAME_SERVER). 정하지 않았으면 이 페이지와 같은 호스트다.
+ *   배포에서는 페이지(Vercel)와 게임 서버(Railway)의 호스트가 다르고, 개발 중에는 Vite가 /ws를 게임 서버로 넘겨 준다.
  * - `호스트:포트`면 그 호스트의 /ws
  * - `ws://…`나 `wss://…`처럼 스킴까지 있으면 그대로
  *
  * https 페이지에서는 ws://에 접속할 수 없어(혼합 콘텐츠 차단) 스킴을 페이지에 맞춘다.
  */
 export function serverUrl(server: string): string {
-  if (server.includes('://')) return server;
+  const target = server || import.meta.env.VITE_GAME_SERVER || location.host;
+  if (target.includes('://')) return target;
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${server || location.host}/ws`;
+  return `${scheme}://${target}/ws`;
 }
 
 export function randomNickname(): string {
